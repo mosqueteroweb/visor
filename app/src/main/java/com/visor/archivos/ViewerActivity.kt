@@ -59,6 +59,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -218,6 +221,8 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     var forced by rememberSaveable { mutableStateOf<ViewMode?>(null) }
     var wrap by rememberSaveable { mutableStateOf(true) }
     var showSource by rememberSaveable { mutableStateOf(false) }
+    // true si se pasó a texto plano solo para buscar: al cerrar la búsqueda se vuelve al formato
+    var sourceForSearch by rememberSaveable { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var loadedDoc by remember { mutableStateOf<TextDoc?>(null) }
@@ -272,6 +277,16 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     val activeTextDoc = if (officeAsRows) officeTextDoc else loadedDoc
 
     BackHandler(enabled = search.open) { search.close() }
+    // Proporción del documento por la que se iba al salir de la búsqueda, para volver al mismo sitio con formato
+    var returnFraction by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(search.open) {
+        if (!search.open && sourceForSearch) {
+            val total = listState.layoutInfo.totalItemsCount
+            returnFraction = if (total > 1) listState.firstVisibleItemIndex.toFloat() / (total - 1) else 0f
+            sourceForSearch = false
+            showSource = false
+        }
+    }
     LaunchedEffect(mode) {
         search.close()
         if (mode != ViewMode.TEXT && mode != ViewMode.MARKDOWN && mode != ViewMode.TABLE) loadedDoc = null
@@ -345,7 +360,10 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                     actions = {
                         if (canSearch) {
                             IconButton(onClick = {
-                                if (mode == ViewMode.OFFICE && officeDoc != null && !showSource) showSource = true
+                                if (mode == ViewMode.OFFICE && officeDoc != null && !showSource) {
+                                    showSource = true
+                                    sourceForSearch = true
+                                }
                                 search.open = true
                             }) { Icon(Icons.Filled.Search, "Buscar") }
                         }
@@ -371,6 +389,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                 }
                                 if (mode == ViewMode.OFFICE && officeDoc != null) {
                                     entry(if (showSource) "Ver con formato" else "Ver texto plano") {
+                                        sourceForSearch = false
                                         search.close()
                                         showSource = !showSource
                                     }
@@ -467,7 +486,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                     is OfficeDoc.Document -> when {
                                         office.plainText.isEmpty() -> CenteredMessage("Documento vacío", "No contiene texto visible.", fill)
                                         showSource && plainDoc != null -> TextViewer(plainDoc, wrap, search, listState, bottom, fill)
-                                        else -> MarkdownView(office.markdown, bottom, fill)
+                                        else -> MarkdownView(office.markdown, bottom, fill, startFraction = returnFraction)
                                     }
                                     is OfficeDoc.Spreadsheet -> SpreadsheetViewer(
                                         sheets = office.sheets,
@@ -740,9 +759,37 @@ private fun GoToDialog(label: String, max: Int?, onDismiss: () -> Unit, onGo: (I
 }
 
 @Composable
-private fun MarkdownView(text: String, contentPadding: PaddingValues, modifier: Modifier) {
+private fun MarkdownView(text: String, contentPadding: PaddingValues, modifier: Modifier, startFraction: Float = 0f) {
+    val scroll = rememberScrollState()
+    // Punto de lectura como proporción del documento: al plegar o desplegar el texto se recoloca y
+    // cambia de altura, así que se vuelve a la misma proporción en cuanto se conoce la nueva altura
+    var fraction by remember { mutableFloatStateOf(startFraction.coerceIn(0f, 1f)) }
+    var target by remember { mutableStateOf(startFraction.takeIf { it > 0f }?.coerceIn(0f, 1f)) }
+    var width by remember { mutableIntStateOf(0) }
+    LaunchedEffect(scroll.maxValue, target) {
+        val t = target ?: return@LaunchedEffect
+        if (scroll.maxValue > 0) scroll.scrollTo((scroll.maxValue * t).toInt())
+    }
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.isScrollInProgress to scroll.value }.collect { (moving, value) ->
+            // Solo cuenta lo que mueve el lector, no los saltos del texto al recolocarse
+            if (moving && scroll.maxValue > 0) {
+                target = null
+                fraction = value.toFloat() / scroll.maxValue
+            }
+        }
+    }
     // Columna de lectura centrada: en pantallas anchas las líneas no se hacen interminables
-    Box(modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .onSizeChanged {
+                if (width != 0 && it.width != width) target = fraction
+                width = it.width
+            }
+            .verticalScroll(scroll),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         SelectionContainer {
             Markdown(
                 content = text,

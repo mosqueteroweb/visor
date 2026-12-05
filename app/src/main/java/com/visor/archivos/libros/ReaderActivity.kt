@@ -51,7 +51,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilledTonalIconButton
+import android.view.WindowManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -369,6 +374,12 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
 
     /** Un enlace hacia fuera del libro que el lector ha tocado: se pregunta antes de abrirlo. */
     var onExternalLink: (Uri) -> Unit = {}
+
+    /** El capítulo ya está colocado (tras cargarlo, recolocarlo o pasar página): la voz lo necesita. */
+    var onLaidOut: () -> Unit = {}
+
+    /** El lector ha movido el texto a mano: la lectura en voz alta seguirá desde lo que se ve. */
+    var onUserMove: () -> Unit = {}
     var onRendererGone: () -> Unit = {}
     private var pending: Float? = null
     private var pendingAnchor: String? = null
@@ -429,8 +440,22 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
     fun onPageFinished() {
         when {
             paged -> layout()
-            pending == null -> restoring = false
-            else -> applyPendingScroll()
+            pending == null -> {
+                restoring = false
+                onLaidOut()
+            }
+            else -> {
+                applyPendingScroll()
+                onLaidOut()
+            }
+        }
+    }
+
+    /** Pone la página que pide la lectura en voz alta para que se vea la frase que suena. */
+    fun showPage(result: String) {
+        if (applyPages(result)) {
+            web.removeCallbacks(saveWhenIdle)
+            web.postDelayed(saveWhenIdle, 800)
         }
     }
 
@@ -446,6 +471,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
     fun turn(delta: Int, byGesture: Boolean = true) {
         if (!paged) return
         if (byGesture) onTurn()
+        onUserMove()
         web.evaluateJavascript("window.__v ? __v.turn($delta) : ''") { raw ->
             when (val result = raw?.trim('"')) {
                 "prev" -> if (chapter > 0) go(chapter - 1, at = 1f)
@@ -453,6 +479,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
                 else -> if (applyPages(result)) {
                     web.removeCallbacks(saveWhenIdle)
                     web.postDelayed(saveWhenIdle, 800)
+                    onLaidOut()
                 }
             }
         }
@@ -466,6 +493,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
 
     /** Salta a una proporción del libro entero (barra de progreso). */
     fun seek(progress: Float) {
+        onUserMove()
         val index = chapterAt(progress)
         val target = progress.coerceIn(0f, 1f) * before.last()
         go(index, at = ((target - before[index]) / sizes[index]).toFloat().coerceIn(0f, 1f))
@@ -480,6 +508,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
             applyPages(raw?.trim('"'))
             web.removeCallbacks(reveal)
             web.alpha = 1f
+            onLaidOut()
         }
     }
 
@@ -537,6 +566,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         // Solo se navega cuando el lector toca un enlace: un libro no puede saltar ni abrir nada por su cuenta
         if (!byUser) return true
         if (url.host == HOST) {
+            onUserMove()
             val path = url.path.orEmpty().removePrefix("/")
             if (path.equals(spine[chapter], ignoreCase = true)) {
                 // Ancla dentro del mismo capítulo: en vertical la resuelve el WebView; por páginas, se salta a la suya
@@ -799,16 +829,42 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             restyle()
         }
     }
+    val voice = remember(controller) {
+        ReadAloud(
+            context,
+            ReaderHooks(
+                web = { web },
+                chapter = { controller.chapter },
+                isLastChapter = { controller.chapter >= controller.spine.lastIndex },
+                nextChapter = { controller.go(controller.chapter + 1) },
+                onPage = controller::showPage,
+                keepScreenOn = { on ->
+                    if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                },
+            ),
+        ).also { voice ->
+            controller.onLaidOut = voice::laidOut
+            controller.onUserMove = voice::userMoved
+        }
+    }
+    var showSpeed by remember { mutableStateOf(false) }
+
     DisposableEffect(web) { onDispose { web.destroy() } }
+    DisposableEffect(voice) { onDispose { voice.release() } }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { save() }
+    // Primer paso: se lee con la app delante; al salir o apagar la pantalla se pausa
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { voice.pause() }
 
     // Teclado y botones de volumen: otra forma de pasar página, también con lector de pantalla
     DisposableEffect(controller) {
         val reader = activity as? ReaderActivity
         reader?.onKey = { code, down ->
+            // Mientras suena la voz, los botones de volumen son para el volumen
+            val volume = volumeKeys && !voice.playing
             val delta = when (code) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> if (volumeKeys) 1 else 0
-                KeyEvent.KEYCODE_VOLUME_UP -> if (volumeKeys) -1 else 0
+                KeyEvent.KEYCODE_VOLUME_DOWN -> if (volume) 1 else 0
+                KeyEvent.KEYCODE_VOLUME_UP -> if (volume) -1 else 0
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_SPACE -> 1
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_PAGE_UP -> -1
                 else -> 0
@@ -863,6 +919,9 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                     }
                 },
                 actions = {
+                    if (!voice.active) {
+                        IconButton(onClick = voice::start) { Icon(VoiceIcons.Headphones, "Leer en voz alta") }
+                    }
                     IconButton(onClick = { showToc = true }) { Icon(Icons.Filled.Menu, "Índice") }
                     TextButton(onClick = { showSettings = true }) { Text("Aa", style = MaterialTheme.typography.titleMedium) }
                 },
@@ -871,9 +930,13 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
 
         AnimatedVisibility(barsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+              Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                if (voice.active) {
+                    VoicePlayer(voice, onSpeed = { showSpeed = true }, modifier = Modifier.padding(horizontal = 8.dp).padding(top = 4.dp))
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                 ) {
                     if (paged) {
                         IconButton(onClick = { controller.turn(-1, byGesture = false) }) {
@@ -909,6 +972,25 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Página siguiente")
                         }
                     }
+                }
+              }
+            }
+        }
+
+        // Con las barras ocultas, la voz se puede pausar sin sacar el menú
+        AnimatedVisibility(
+            voice.active && !barsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = (insets.second + 4).dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                shadowElevation = 3.dp,
+            ) {
+                IconButton(onClick = voice::toggle) {
+                    if (voice.playing) Icon(VoiceIcons.Pause, "Pausar lectura") else Icon(Icons.Filled.PlayArrow, "Seguir leyendo")
                 }
             }
         }
@@ -951,10 +1033,26 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         )
     }
 
+    if (showSpeed) {
+        AlertDialog(
+            onDismissRequest = { showSpeed = false },
+            title = { Text("Velocidad de la voz") },
+            text = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReadAloud.rates.forEach { r ->
+                        FilterChip(selected = r == voice.rate, onClick = { voice.changeRate(r) }, label = { Text(rateLabel(r)) })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSpeed = false }) { Text("Hecho") } },
+        )
+    }
+
     if (showToc) {
         ModalBottomSheet(onDismissRequest = { showToc = false }) {
             TocList(controller) { entry ->
                 showToc = false
+                voice.userMoved()
                 val index = controller.indexOf(entry.path)
                 if (index >= 0) controller.go(index, entry.fragment)
             }
@@ -1023,6 +1121,30 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+private fun rateLabel(r: Float) = (if (r % 1f == 0f) r.toInt().toString() else r.toString().replace('.', ',')) + "×"
+
+/** Controles de la lectura en voz alta, encima de la barra de progreso. */
+@Composable
+private fun VoicePlayer(voice: ReadAloud, onSpeed: () -> Unit, modifier: Modifier = Modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth()) {
+        Icon(VoiceIcons.Headphones, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp))
+        Text(
+            when {
+                voice.preparing -> "Preparando la voz…"
+                voice.playing -> "Leyendo en voz alta"
+                else -> "Lectura en pausa"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onSpeed) { Text(rateLabel(voice.rate)) }
+        FilledTonalIconButton(onClick = voice::toggle, enabled = !voice.preparing) {
+            if (voice.playing) Icon(VoiceIcons.Pause, "Pausar lectura") else Icon(Icons.Filled.PlayArrow, "Seguir leyendo")
+        }
+        IconButton(onClick = voice::stop) { Icon(Icons.Filled.Close, "Dejar de leer") }
     }
 }
 

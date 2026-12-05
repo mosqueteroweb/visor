@@ -349,10 +349,13 @@ private fun PdfPages(doc: PdfDoc, contentPadding: PaddingValues, search: SearchS
         }
 
         val current by remember { derivedStateOf { listState.firstVisibleItemIndex + 1 } }
+        // El indicador contrasta con las páginas, no con el tema de la app: claro sobre el PDF oscuro
+        // y oscuro sobre las páginas blancas. Casi opaco y con sombra para que no se transparente el texto
         Surface(
-            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
-            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            color = if (darkMode) androidx.compose.ui.graphics.Color(0xFFEBEBEB) else androidx.compose.ui.graphics.Color(0xF2303030),
+            contentColor = if (darkMode) androidx.compose.ui.graphics.Color(0xFF121212) else androidx.compose.ui.graphics.Color(0xFFF2F2F2),
             shape = RoundedCornerShape(50),
+            shadowElevation = 3.dp,
             modifier = Modifier.align(Alignment.BottomCenter).padding(contentPadding).padding(bottom = 12.dp),
         ) {
             Text(

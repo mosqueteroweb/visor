@@ -1,0 +1,467 @@
+package com.visor.archivos.libros
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import java.util.Locale
+import org.json.JSONObject
+
+/**
+ * Frases del capítulo y resaltado de la que se lee. Recorre el texto visible del capítulo, lo parte
+ * en frases y guarda dónde empieza y acaba cada una para resaltarla y llevar la página hasta ella.
+ * Como la paginación, solo lo ejecuta la app: el código del libro está bloqueado.
+ */
+private const val SPEECH_SCRIPT = """
+(function(){
+  if (window.__t) return;
+  var b = document.body;
+  var st = document.createElement('style');
+  st.textContent = '::highlight(visor-voz){background-color:rgba(255,196,0,.38)}';
+  (document.head || document.documentElement).appendChild(st);
+  var SKIP = {SCRIPT:1, STYLE:1, NOSCRIPT:1, RT:1, RP:1, svg:1, SVG:1, TITLE:1};
+  var INLINE = /^(inline|contents|ruby)/;
+  var CLOSE = /[»"”’)\]]/;
+  var blocks = new Map();
+  function skipped(n){
+    for (var p = n.parentNode; p && p !== b; p = p.parentNode) {
+      if (SKIP[p.nodeName] || p.id === 'visor-fin' || (p.classList && (p.classList.contains('visor-siguiente') || p.classList.contains('visor-fin')))) return true;
+    }
+    return false;
+  }
+  function block(n){
+    var e = n.parentNode;
+    if (blocks.has(e)) return blocks.get(e);
+    var r = b;
+    for (var p = e; p && p !== b; p = p.parentNode) {
+      if (!INLINE.test(getComputedStyle(p).display)) { r = p; break; }
+    }
+    blocks.set(e, r);
+    return r;
+  }
+  // Posición horizontal en el capítulo entero, sin el desplazamiento de página (aunque esté a medio animar)
+  function absLeft(rc){
+    var t = getComputedStyle(b).transform;
+    var dx = (t && t !== 'none') ? new DOMMatrix(t).m41 : 0;
+    return rc.left - dx;
+  }
+  function range(x){ var r = document.createRange(); r.setStart(x.sn, x.so); r.setEnd(x.en, x.eo); return r; }
+  function firstRect(x){
+    var r = document.createRange(); r.setStart(x.sn, x.so); r.setEnd(x.sn, Math.min(x.so + 1, x.sn.length));
+    var rs = r.getClientRects();
+    return rs.length ? rs[0] : r.getBoundingClientRect();
+  }
+  window.__t = {
+    s: [],
+    collect: function(fromView){
+      blocks = new Map();
+      var out = [], cur = null, last = null, n;
+      function flush(){
+        if (cur) {
+          var t = cur.text.replace(/\s+/g, ' ').trim();
+          if (/[\p{L}\p{N}]/u.test(t)) { cur.text = t; out.push(cur); }
+        }
+        cur = null;
+      }
+      var w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      while ((n = w.nextNode())) {
+        if (skipped(n)) continue;
+        var bl = block(n);
+        if (bl !== last) { flush(); last = bl; }
+        var s = n.data;
+        for (var i = 0; i < s.length; i++) {
+          var c = s[i];
+          if (!cur) {
+            if (/\s/.test(c)) continue;
+            cur = { text: '', sn: n, so: i, en: n, eo: i };
+          }
+          cur.text += c; cur.en = n; cur.eo = i + 1;
+          var next = s[i + 1];
+          var end = '.!?…'.indexOf(c) >= 0 && (next === undefined || /\s/.test(next) || CLOSE.test(next));
+          if (end) {
+            while (i + 1 < s.length && CLOSE.test(s[i + 1])) { i++; cur.text += s[i]; cur.eo = i + 1; }
+            flush();
+          } else if (cur.text.length > 280 && /\s/.test(c) && /[,;:]\s$/.test(cur.text.slice(-2) + c)) {
+            flush();
+          } else if (cur.text.length > 420 && /\s/.test(c)) {
+            flush();
+          }
+        }
+      }
+      flush();
+      this.s = out;
+      var start = 0;
+      if (fromView) {
+        var paged = !!window.__v && getComputedStyle(b).columnWidth !== 'auto';
+        start = out.length;
+        for (var k = 0; k < out.length; k++) {
+          var rc = firstRect(out[k]);
+          if (paged ? absLeft(rc) >= window.__v.page * window.__v.V - 2 : rc.bottom >= 0) { start = k; break; }
+        }
+        if (start >= out.length) start = 0;
+      }
+      var lang = document.documentElement.getAttribute('lang') || document.documentElement.getAttribute('xml:lang') || b.getAttribute('lang') || '';
+      return { s: out.map(function(x){ return x.text; }), i: start, lang: lang };
+    },
+    mark: function(k, follow){
+      var x = this.s[k];
+      if (!x) return '';
+      if (window.CSS && CSS.highlights && window.Highlight) CSS.highlights.set('visor-voz', new Highlight(range(x)));
+      if (!follow) return '';
+      var rc = firstRect(x);
+      var v = window.__v;
+      if (v && getComputedStyle(b).columnWidth !== 'auto') {
+        var target = Math.floor((absLeft(rc) + 1) / v.V);
+        target = Math.max(0, Math.min(v.pages - 1, target));
+        if (target === v.page) return '';
+        v.page = target;
+        b.style.transition = 'transform .18s ease-out';
+        b.style.transform = 'translateX(' + (-target * v.V) + 'px)';
+        return v.pages + ',' + v.page;
+      }
+      var h = window.innerHeight;
+      if (rc.top < h * 0.15 || rc.bottom > h * 0.8) window.scrollBy({ top: rc.top - h * 0.3, behavior: 'smooth' });
+      return '';
+    },
+    clear: function(){ if (window.CSS && CSS.highlights) CSS.highlights.delete('visor-voz'); }
+  };
+})();
+"""
+
+/** Lo que la lectura en voz alta necesita del lector, sin depender de cómo está hecho. */
+class ReaderHooks(
+    val web: () -> WebView,
+    val chapter: () -> Int,
+    val isLastChapter: () -> Boolean,
+    val nextChapter: () -> Unit,
+    /** Resultado «páginas,página» de la paginación cuando la frase obliga a pasar de página. */
+    val onPage: (String) -> Unit,
+    /** La pantalla se mantiene encendida mientras se lee. */
+    val keepScreenOn: (Boolean) -> Unit,
+)
+
+/**
+ * Lectura en voz alta con la voz del sistema (TextToSpeech): sin internet, sin permisos y sin
+ * bibliotecas. El motor solo se arranca cuando el lector lo pide, así abrir un libro sigue igual de rápido.
+ */
+class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
+    /** Hay lectura en marcha (sonando o en pausa): se ven los controles. */
+    var active by mutableStateOf(false)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var preparing by mutableStateOf(false)
+        private set
+    var rate by mutableFloatStateOf(prefs().getFloat(RATE_KEY, 1f))
+        private set
+
+    private val main = Handler(Looper.getMainLooper())
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var sentences: List<String> = emptyList()
+    private var index = 0
+    private var sentencesChapter = -1
+    private var language: String? = null
+
+    /** Cada tanda de frases lleva su número: los avisos del motor de una tanda anterior se descartan. */
+    private var batch = 0
+
+    /** Igual para las peticiones de frases al WebView: solo cuenta la última. */
+    private var collectToken = 0
+    private var waitingNextChapter = false
+    private var userMoved = false
+    private var pausedByFocus = false
+
+    private val attributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        main.post {
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS -> pause()
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (playing) {
+                    // Antes de pausar: así se conserva el foco y se sigue al acabar la llamada o el aviso
+                    pausedByFocus = true
+                    pause()
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus && active) play()
+            }
+        }
+    }
+    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(attributes)
+        .setOnAudioFocusChangeListener(focusListener, main)
+        .build()
+
+    /** Al quitar los auriculares se pausa, para no seguir leyendo en voz alta por el altavoz. */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) pause()
+        }
+    }
+    private var noisyRegistered = false
+
+    fun start() {
+        if (active) return
+        active = true
+        if (tts == null) {
+            preparing = true
+            tts = TextToSpeech(context.applicationContext) { status -> main.post { onEngine(status) } }
+        } else {
+            collect(fromView = true, speak = true)
+        }
+    }
+
+    fun toggle() = if (playing) pause() else play()
+
+    fun play() {
+        if (!active) return start()
+        pausedByFocus = false
+        if (!ready) return
+        if (sentences.isEmpty() || sentencesChapter != hooks.chapter()) collect(fromView = true, speak = true) else speakFrom(index)
+    }
+
+    fun pause() {
+        if (!playing) return
+        batch++
+        collectToken++
+        tts?.stop()
+        updatePlaying(false)
+    }
+
+    fun stop() {
+        batch++
+        collectToken++
+        pausedByFocus = false
+        tts?.stop()
+        updatePlaying(false)
+        active = false
+        preparing = false
+        waitingNextChapter = false
+        sentences = emptyList()
+        sentencesChapter = -1
+        runCatching { hooks.web().evaluateJavascript("window.__t && __t.clear()", null) }
+    }
+
+    fun changeRate(value: Float) {
+        rate = value
+        prefs().edit().putFloat(RATE_KEY, value).apply()
+        tts?.setSpeechRate(value)
+        if (playing) speakFrom(index)
+    }
+
+    /** El lector ha movido el texto a mano (página, índice, barra): se seguirá leyendo desde lo que se ve. */
+    fun userMoved() {
+        if (active) userMoved = true
+    }
+
+    /** El capítulo está maquetado: tras cargar uno nuevo, cambiar la letra o pasar página a mano. */
+    fun laidOut() {
+        if (!active || !ready) return
+        when {
+            waitingNextChapter -> {
+                waitingNextChapter = false
+                userMoved = false
+                collect(fromView = false, speak = true)
+            }
+            userMoved || sentencesChapter != hooks.chapter() -> {
+                userMoved = false
+                collect(fromView = true, speak = playing)
+            }
+            // Mismo capítulo con otro aspecto: las frases son las mismas, solo se vuelve a marcar la actual
+            else -> collect(fromView = false, speak = false, keepIndex = true)
+        }
+    }
+
+    fun release() {
+        stop()
+        tts?.shutdown()
+        tts = null
+        ready = false
+    }
+
+    private fun onEngine(status: Int) {
+        preparing = false
+        val engine = tts ?: return
+        if (status != TextToSpeech.SUCCESS) {
+            Toast.makeText(context, "No hay ninguna voz instalada. Instala una en Ajustes › Sistema › Idiomas › Salida de texto a voz.", Toast.LENGTH_LONG).show()
+            tts = null
+            active = false
+            return
+        }
+        ready = true
+        engine.setAudioAttributes(attributes)
+        engine.setSpeechRate(rate)
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) {
+                main.post { onSentenceStart(id) }
+            }
+
+            override fun onDone(id: String) {
+                main.post { onSentenceDone(id) }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String) {
+                main.post { onSentenceDone(id) }
+            }
+        })
+        if (active) collect(fromView = true, speak = true)
+    }
+
+    private fun collect(fromView: Boolean, speak: Boolean, keepIndex: Boolean = false) {
+        val web = runCatching { hooks.web() }.getOrNull() ?: return
+        val chapter = hooks.chapter()
+        val token = ++collectToken
+        if (speak) {
+            batch++
+            tts?.stop()
+        }
+        web.evaluateJavascript("$SPEECH_SCRIPT __t.collect(${if (fromView) "true" else "false"})") { raw ->
+            if (token != collectToken || !active) return@evaluateJavascript
+            val json = runCatching { JSONObject(raw ?: "") }.getOrNull()
+            val list = json?.optJSONArray("s")
+            val found = if (list == null) emptyList() else List(list.length()) { list.optString(it) }
+            val sameText = keepIndex && found == sentences
+            sentences = found
+            sentencesChapter = chapter
+            index = if (sameText) index.coerceIn(0, maxOf(0, found.lastIndex)) else json?.optInt("i", 0) ?: 0
+            setLanguage(json?.optString("lang"))
+            when {
+                found.isEmpty() -> if (speak || playing) nextChapterOrEnd() else Unit
+                speak -> speakFrom(index)
+                else -> mark(index, follow = sameText)
+            }
+        }
+    }
+
+    private fun setLanguage(tag: String?) {
+        val engine = tts ?: return
+        val clean = tag?.trim()?.ifEmpty { null }
+        if (clean == language) return
+        language = clean
+        val locale = clean?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
+        val result = engine.setLanguage(locale)
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.setLanguage(Locale.getDefault())
+        }
+    }
+
+    private fun speakFrom(start: Int) {
+        val engine = tts ?: return
+        if (start !in sentences.indices) return nextChapterOrEnd()
+        if (!requestFocus()) {
+            Toast.makeText(context, "El audio está ocupado por otra app.", Toast.LENGTH_SHORT).show()
+            updatePlaying(false)
+            return
+        }
+        val myBatch = ++batch
+        index = start
+        engine.stop()
+        val params = Bundle()
+        for (i in start..sentences.lastIndex) {
+            engine.speak(sentences[i], if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, params, "$myBatch:$i")
+        }
+        updatePlaying(true)
+        mark(start, follow = true)
+    }
+
+    private fun onSentenceStart(id: String) {
+        val (b, i) = parse(id) ?: return
+        if (b != batch) return
+        index = i
+        mark(i, follow = true)
+    }
+
+    private fun onSentenceDone(id: String) {
+        val (b, i) = parse(id) ?: return
+        if (b != batch || !playing) return
+        if (i >= sentences.lastIndex) nextChapterOrEnd()
+    }
+
+    private fun nextChapterOrEnd() {
+        if (hooks.isLastChapter()) {
+            Toast.makeText(context, "Fin del libro", Toast.LENGTH_SHORT).show()
+            stop()
+            return
+        }
+        waitingNextChapter = true
+        updatePlaying(true)
+        hooks.nextChapter()
+    }
+
+    private fun mark(i: Int, follow: Boolean) {
+        runCatching {
+            hooks.web().evaluateJavascript("window.__t ? __t.mark($i, $follow) : ''") { raw ->
+                val result = raw?.trim('"').orEmpty()
+                if (result.isNotEmpty()) hooks.onPage(result)
+            }
+        }
+    }
+
+    private fun parse(id: String): Pair<Int, Int>? {
+        val parts = id.split(':')
+        if (parts.size != 2) return null
+        val b = parts[0].toIntOrNull() ?: return null
+        val i = parts[1].toIntOrNull() ?: return null
+        return b to i
+    }
+
+    private fun updatePlaying(value: Boolean) {
+        playing = value
+        hooks.keepScreenOn(value)
+        if (value && !noisyRegistered) {
+            ContextCompat.registerReceiver(context, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+            noisyRegistered = true
+        } else if (!value) {
+            if (noisyRegistered) runCatching { context.unregisterReceiver(noisy) }
+            noisyRegistered = false
+            if (!pausedByFocus) audio?.abandonAudioFocusRequest(focusRequest)
+        }
+    }
+
+    private fun requestFocus() = audio?.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
+
+    private fun prefs() = context.getSharedPreferences("lector", Context.MODE_PRIVATE)
+
+    companion object {
+        private const val RATE_KEY = "velocidadVoz"
+        val rates = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+    }
+}
+
+private fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+    .addPath(addPathNodes(path), fill = SolidColor(Color.Black))
+    .build()
+
+/** Iconos propios: los básicos de Compose no traen estos y la biblioteca completa pesa demasiado. */
+object VoiceIcons {
+    val Pause = icon("Pausa", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
+    val Headphones = icon(
+        "Auriculares",
+        "M12,3C7.03,3 3,7.03 3,12v7c0,1.1 0.9,2 2,2h3v-8H5v-1c0,-3.87 3.13,-7 7,-7s7,3.13 7,7v1h-3v8h3c1.1,0 2,-0.9 2,-2v-7c0,-4.97 -4.03,-9 -9,-9z",
+    )
+}

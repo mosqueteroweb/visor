@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -29,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,7 +104,10 @@ fun SpreadsheetViewer(
                 }
             }
         }
-        TableViewer(sheets[index].table, search, listState, contentPadding, Modifier.weight(1f))
+        // key: cada hoja empieza con su propio desplazamiento horizontal, en la primera columna
+        key(index) {
+            TableViewer(sheets[index].table, search, listState, contentPadding, Modifier.weight(1f))
+        }
     }
 }
 
@@ -171,13 +177,15 @@ fun TableViewer(
     }
 
     SelectionContainer(modifier.fillMaxSize()) {
+        // Sin desplazamiento horizontal en la lista: cada fila mueve solo sus celdas (con el
+        // mismo estado para todas), así el número de fila queda fijo a la izquierda
         LazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize().horizontalScroll(hScroll),
+            modifier = Modifier.fillMaxSize(),
         ) {
             stickyHeader {
-                TableRow("#", t.header, widths, gutter, bold = true, background = headerColor, onOpen = showCell)
+                TableRow("#", t.header, widths, gutter, hScroll, bold = true, background = headerColor, onOpen = showCell)
                 HorizontalDivider()
             }
             itemsIndexed(t.rows) { index, row ->
@@ -186,7 +194,7 @@ fun TableViewer(
                     index in matchSet -> matchColor
                     else -> Color.Transparent
                 }
-                TableRow((index + 1).toString(), row, widths, gutter, bold = false, background = background, onOpen = showCell)
+                TableRow((index + 1).toString(), row, widths, gutter, hScroll, bold = false, background = background, onOpen = showCell)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
         }
@@ -202,11 +210,12 @@ private fun TableRow(
     cells: List<String>,
     widths: List<Dp>,
     gutter: Dp,
+    hScroll: ScrollState,
     bold: Boolean,
     background: Color,
     onOpen: (Int, String) -> Unit,
 ) {
-    Row(Modifier.background(background)) {
+    Row(Modifier.fillMaxWidth().background(background)) {
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,
@@ -214,6 +223,7 @@ private fun TableRow(
             textAlign = TextAlign.End,
             modifier = Modifier.width(gutter).padding(horizontal = 8.dp, vertical = 8.dp),
         )
+        Row(Modifier.weight(1f).horizontalScroll(hScroll)) {
         widths.forEachIndexed { col, width ->
             val value = cells.getOrNull(col).orEmpty()
             Text(
@@ -227,6 +237,7 @@ private fun TableRow(
                     .then(if (isCut(value)) Modifier.clickable(onClickLabel = "Ver celda completa") { onOpen(col, value) } else Modifier)
                     .padding(horizontal = 8.dp, vertical = 8.dp),
             )
+        }
         }
     }
 }

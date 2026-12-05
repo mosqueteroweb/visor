@@ -356,8 +356,8 @@ class OfficeTest {
         assertEquals(OfficeFormat.XLSX, parsed.format)
         assertEquals(listOf("Ventas", "Notas"), parsed.sheets.map { it.name })
         assertEquals(listOf("Producto", "", "Fecha"), parsed.sheets[0].table.header)
-        assertEquals(listOf(listOf("Manzana", "TRUE", "2024-01-30")), parsed.sheets[0].table.rows)
-        assertEquals("Producto\t\tFecha\nManzana\tTRUE\t2024-01-30", Office.tableToTsv(parsed.sheets[0].table))
+        assertEquals(listOf(listOf("Manzana", "VERDADERO", "2024-01-30")), parsed.sheets[0].table.rows)
+        assertEquals("Producto\t\tFecha\nManzana\tVERDADERO\t2024-01-30", Office.tableToTsv(parsed.sheets[0].table))
         assertEquals(26, Office.parseCellColumn("AA1"))
     }
 
@@ -382,6 +382,60 @@ class OfficeTest {
         ) as OfficeDoc.Document
         assertEquals(OfficeFormat.PPTX, parsed.format)
         assertTrue(parsed.markdown.indexOf("### Portada") < parsed.markdown.indexOf("Segunda en orden"))
+    }
+
+    @Test fun `numeros de excel como en formato general`() {
+        assertEquals("67,29", Office.formatGeneralNumber("67.29000000000001"))
+        assertEquals("10", Office.formatGeneralNumber("10"))
+        assertEquals("0,1", Office.formatGeneralNumber("0.1"))
+        assertEquals("-1234,5", Office.formatGeneralNumber("-1234.5"))
+        assertEquals("0", Office.formatGeneralNumber("0"))
+        assertEquals("1E+20", Office.formatGeneralNumber("1E+20"))
+        assertEquals("texto", Office.formatGeneralNumber("texto"))
+    }
+
+    @Test fun `docx con listas definidas en el estilo`() {
+        val styles = """<?xml version="1.0"?>
+            <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="ListBullet2"><w:name w:val="List Bullet 2"/><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="2"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="MiLista"><w:name w:val="Mi lista"/><w:basedOn w:val="ListBullet"/></w:style>
+            </w:styles>"""
+        val doc = """<?xml version="1.0"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:pPr><w:pStyle w:val="ListBullet"/></w:pPr><w:r><w:t>Uno</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="ListBullet2"/></w:pPr><w:r><w:t>Anidado</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="MiLista"/></w:pPr><w:r><w:t>Heredado</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="ListBullet"/><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>Sin vineta</w:t></w:r></w:p>
+              </w:body>
+            </w:document>"""
+        val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream()) as OfficeDoc.Document
+        assertTrue(parsed.markdown, "- Uno\n  - Anidado\n- Heredado" in parsed.markdown)
+        assertTrue(parsed.markdown, "- Sin vineta" !in parsed.markdown)
+        assertTrue(parsed.markdown, "Sin vineta" in parsed.markdown)
+    }
+
+    @Test fun `pptx vinetas por defecto en el cuerpo y no en cuadros de texto`() {
+        val slide = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Titulo</a:t></a:r></a:p></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:txBody>
+                <a:p><a:r><a:t>Principal</a:t></a:r></a:p>
+                <a:p><a:pPr lvl="1"/><a:r><a:t>Segundo nivel</a:t></a:r></a:p>
+                <a:p><a:pPr><a:buNone/></a:pPr><a:r><a:t>Sin vineta</a:t></a:r></a:p>
+              </p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:nvPr/></p:nvSpPr><p:txBody>
+                <a:p><a:pPr lvl="1"/><a:r><a:t>Cuadro suelto</a:t></a:r></a:p>
+                <a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:t>Con vineta propia</a:t></a:r></a:p>
+              </p:txBody></p:sp>
+            </p:spTree></p:cSld></p:sld>"""
+        val parsed = Office.parse(zipBytes("ppt/presentation.xml" to "<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"/>", "ppt/slides/slide1.xml" to slide).inputStream()) as OfficeDoc.Document
+        val md = parsed.markdown
+        assertTrue(md, "- Principal\n  - Segundo nivel" in md)
+        assertTrue(md, "- Sin vineta" !in md && "Sin vineta" in md)
+        assertTrue(md, "- Cuadro suelto" !in md && "Cuadro suelto" in md)
+        assertTrue(md, "- Con vineta propia" in md)
     }
 
     @Test fun `odt ods y odp con repeticiones y cifrado`() {

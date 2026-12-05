@@ -183,7 +183,7 @@ object Office {
     // -------------------------------------------------------------------------
 
     private fun parseDocx(entries: Map<String, ByteArray>, zipTruncated: Boolean): OfficeDoc.Document {
-        val headingStyles = entries["word/styles.xml"]?.let(::parseDocxStyles).orEmpty()
+        val styles = entries["word/styles.xml"]?.let(::parseDocxStyles) ?: DocxStyles(emptyMap(), emptyMap(), emptyMap())
         val out = DocBuilder(zipTruncated)
         val docBytes = entries["word/document.xml"]!!
 
@@ -252,7 +252,14 @@ object Office {
                     "pstyle" -> if (inPPr) {
                         val styleId = attributes.attr("val")
                         if (styleId != null) {
-                            headingLevel = headingStyles[styleId.lowercase(Locale.ROOT)] ?: headingLevelFromName(styleId)
+                            headingLevel = styles.heading(styleId).takeIf { it > 0 } ?: headingLevelFromName(styleId)
+                            // Lista por estilo: la numeración va en el estilo, no en el párrafo
+                            styles.listLevel(styleId)?.let { lvl ->
+                                if (!isListItem) {
+                                    isListItem = true
+                                    listLevel = lvl
+                                }
+                            }
                         }
                     }
                     "outlinelvl" -> if (inPPr && headingLevel == 0) {
@@ -266,6 +273,8 @@ object Office {
                     "ilvl" -> if (inNumPr) {
                         listLevel = attributes.attr("val")?.toIntOrNull()?.coerceIn(0, 5) ?: 0
                     }
+                    // numId="0" en el párrafo anula la numeración que traiga su estilo
+                    "numid" -> if (inNumPr && attributes.attr("val") == "0") isListItem = false
                     "r" -> if (inParagraph) {
                         inRun = true
                         runBold = false
@@ -345,39 +354,83 @@ object Office {
         return out.build(OfficeFormat.DOCX)
     }
 
-    private fun parseDocxStyles(bytes: ByteArray): Map<String, Int> {
-        val map = HashMap<String, Int>()
+    /**
+     * Estilo de párrafo de Word: nivel de título (0 si no lo es) y nivel de lista si el propio
+     * estilo lleva numeración (como «List Bullet» o «Lista con viñetas 2»).
+     */
+    internal class DocxStyles(
+        private val headings: Map<String, Int>,
+        private val lists: Map<String, Int>,
+        private val basedOn: Map<String, String>,
+    ) {
+        fun heading(id: String): Int = resolve(id) { headings[it] } ?: 0
+        fun listLevel(id: String): Int? = resolve(id) { lists[it] }
+
+        // Sigue la cadena basedOn (con tope, por si hay ciclos) hasta encontrar el dato.
+        private fun <T> resolve(id: String, get: (String) -> T?): T? {
+            var current: String? = id.lowercase(Locale.ROOT)
+            repeat(10) {
+                val c = current ?: return null
+                get(c)?.let { return it }
+                current = basedOn[c]
+            }
+            return null
+        }
+    }
+
+    private fun parseDocxStyles(bytes: ByteArray): DocxStyles {
+        val headings = HashMap<String, Int>()
+        val lists = HashMap<String, Int>()
+        val basedOn = HashMap<String, String>()
         runCatching {
             parseXml(bytes, object : DefaultHandler() {
                 var styleId: String? = null
                 var level = 0
+                var inNumPr = false
+                var hasNum = false
+                var listLevel = 0
 
                 override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
                     when (tagName(localName, qName)) {
                         "style" -> {
                             styleId = attributes.attr("styleid")?.lowercase(Locale.ROOT)
                             level = 0
+                            hasNum = false
+                            listLevel = 0
                         }
                         "name" -> if (styleId != null && level == 0) {
                             level = headingLevelFromName(attributes.attr("val").orEmpty())
+                        }
+                        "basedon" -> {
+                            val id = styleId
+                            val parent = attributes.attr("val")?.lowercase(Locale.ROOT)
+                            if (id != null && parent != null) basedOn[id] = parent
                         }
                         "outlinelvl" -> if (styleId != null && level == 0) {
                             val lvl = attributes.attr("val")?.toIntOrNull()
                             if (lvl != null && lvl in 0..5) level = lvl + 1
                         }
+                        "numpr" -> if (styleId != null) inNumPr = true
+                        // numId="0" quita la numeración heredada
+                        "numid" -> if (inNumPr) hasNum = attributes.attr("val") != "0"
+                        "ilvl" -> if (inNumPr) listLevel = attributes.attr("val")?.toIntOrNull()?.coerceIn(0, 5) ?: 0
                     }
                 }
 
                 override fun endElement(uri: String?, localName: String?, qName: String?) {
-                    if (tagName(localName, qName) == "style") {
-                        val id = styleId
-                        if (id != null && level in 1..6) map[id] = level
-                        styleId = null
+                    when (tagName(localName, qName)) {
+                        "numpr" -> inNumPr = false
+                        "style" -> {
+                            val id = styleId
+                            if (id != null && level in 1..6) headings[id] = level
+                            if (id != null && hasNum) lists[id] = listLevel
+                            styleId = null
+                        }
                     }
                 }
             })
         }
-        return map
+        return DocxStyles(headings, lists, basedOn)
     }
 
     private fun headingLevelFromName(raw: String): Int {
@@ -433,6 +486,8 @@ object Office {
         parseXml(bytes, object : DefaultHandler() {
             var inShape = false
             var isTitleShape = false
+            // Marcador de contenido de la plantilla (cuerpo): sus párrafos llevan viñeta por defecto
+            var isBodyShape = false
             var inTable = false
             var inRow = false
             var inCell = false
@@ -441,29 +496,36 @@ object Office {
             val cell = StringBuilder()
 
             var inParagraph = false
-            var bulletLevel = -1
+            var level = 0
+            var bullet: Boolean? = null   // null: lo decide el tipo de cuadro
+            var inPPr = false
             var inText = false
             val paragraph = StringBuilder()
 
             override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
                 when (tagName(localName, qName)) {
-                    "sp" -> { inShape = true; isTitleShape = false }
+                    "sp" -> { inShape = true; isTitleShape = false; isBodyShape = false }
                     "ph" -> if (inShape) {
                         val type = attributes.attr("type")?.lowercase(Locale.ROOT)
                         if (type == "title" || type == "ctrtitle") isTitleShape = true
+                        if (type == null || type == "body" || type == "obj") isBodyShape = true
                     }
                     "tbl" -> { inTable = true; table.clear() }
                     "tr" -> if (inTable) { inRow = true; row = ArrayList() }
                     "tc" -> if (inRow) { inCell = true; cell.setLength(0) }
                     "p" -> {
                         inParagraph = true
-                        bulletLevel = -1
+                        level = 0
+                        bullet = null
                         paragraph.setLength(0)
                     }
                     "ppr" -> if (inParagraph) {
+                        inPPr = true
                         val lvl = attributes.attr("lvl")?.toIntOrNull()
-                        if (lvl != null) bulletLevel = lvl.coerceIn(0, 5)
+                        if (lvl != null) level = lvl.coerceIn(0, 5)
                     }
+                    "bunone" -> if (inPPr) bullet = false
+                    "buchar", "buautonum", "bublip" -> if (inPPr) bullet = true
                     "t" -> if (inParagraph) inText = true
                     "br" -> if (inParagraph) paragraph.append('\n')
                 }
@@ -476,6 +538,7 @@ object Office {
             override fun endElement(uri: String?, localName: String?, qName: String?) {
                 when (tagName(localName, qName)) {
                     "t" -> inText = false
+                    "ppr" -> inPPr = false
                     "p" -> {
                         inParagraph = false
                         val text = paragraph.toString().trim()
@@ -486,8 +549,8 @@ object Office {
                                     cell.append(text)
                                 }
                                 isTitleShape -> out.heading(3, text)
-                                bulletLevel >= 0 -> {
-                                    val indent = "  ".repeat(bulletLevel)
+                                bullet ?: (isBodyShape && !inTable) -> {
+                                    val indent = "  ".repeat(level)
                                     out.paragraph("$indent- $text", "$indent- $text", isListItem = true)
                                 }
                                 else -> out.paragraph(text, text)
@@ -504,7 +567,7 @@ object Office {
                         table.clear()
                         inTable = false
                     }
-                    "sp" -> { inShape = false; isTitleShape = false }
+                    "sp" -> { inShape = false; isTitleShape = false; isBodyShape = false }
                 }
             }
         })
@@ -719,13 +782,13 @@ object Office {
                             val text = when (cellType) {
                                 "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
                                 "inlineStr", "str", "e" -> raw
-                                "b" -> if (raw == "1") "TRUE" else "FALSE"
+                                "b" -> if (raw == "1") "VERDADERO" else "FALSO"
                                 else -> {
                                     val num = raw.toDoubleOrNull()
                                     if (num != null && cellStyle in dateStyles.indices && dateStyles[cellStyle] && num in 0.0..2_958_465.0) {
                                         formatExcelDate(num, date1904)
                                     } else {
-                                        raw
+                                        formatGeneralNumber(raw)
                                     }
                                 }
                             }
@@ -747,6 +810,23 @@ object Office {
         })
 
         return rowsToTable(rows) to truncated
+    }
+
+    /**
+     * Número como lo muestra Excel en formato «General»: como mucho 15 cifras significativas
+     * (67.29000000000001 → 67,29) y coma decimal. Si no es un número, se deja tal cual.
+     */
+    internal fun formatGeneralNumber(raw: String): String {
+        val num = raw.trim().toDoubleOrNull() ?: return raw
+        if (num.isNaN() || num.isInfinite()) return raw
+        if (num == 0.0) return "0"
+        val abs = kotlin.math.abs(num)
+        if (abs >= 1e15 || abs < 1e-9) return raw
+        val plain = java.math.BigDecimal(num)
+            .round(java.math.MathContext(15))
+            .stripTrailingZeros()
+            .toPlainString()
+        return plain.replace('.', ',')
     }
 
     internal fun parseCellColumn(ref: String): Int? {

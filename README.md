@@ -33,6 +33,8 @@ Por defecto se lee por páginas: un toque en el lateral derecho avanza, en el iz
 
 También se pasa página con los botones de volumen, el teclado o los botones de la barra inferior, y arrastrando la barra de progreso se salta a cualquier punto del libro.
 
+**Leer en voz alta** (botón de auriculares): usa la voz del sistema, sin internet ni permisos nuevos. Resalta la frase que suena, pasa de página y de capítulo sola, y tiene pausa y velocidad (0,75× a 2×). Mientras suena, los botones de volumen son para el volumen. Se pausa al recibir una llamada, al quitar los auriculares o al salir de la app; la pantalla no se apaga mientras lee. El motor de voz solo se pone en marcha al pulsar el botón, así abrir un libro sigue siendo igual de rápido.
+
 El código que traiga un libro no se ejecuta, la app no tiene permiso de internet, y un libro no puede abrir enlaces por su cuenta: los externos piden confirmación al tocarlos.
 
 ## Otras funciones
