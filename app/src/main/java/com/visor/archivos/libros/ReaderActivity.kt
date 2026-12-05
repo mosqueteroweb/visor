@@ -126,6 +126,19 @@ class ReaderActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /**
+     * El lector es único (va en su propia tarea): tocar la notificación de la lectura lo trae
+     * delante sin abrir otro. Si llega otro libro, se cambia a ese.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val id = intent.getStringExtra(EXTRA_BOOK) ?: return
+        if (id != this.intent.getStringExtra(EXTRA_BOOK)) {
+            setIntent(intent)
+            recreate()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -137,8 +150,10 @@ class ReaderActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_BOOK = "libro"
 
+        fun intent(context: Context, id: String): Intent = Intent(context, ReaderActivity::class.java).putExtra(EXTRA_BOOK, id)
+
         fun start(context: Context, id: String) {
-            context.startActivity(Intent(context, ReaderActivity::class.java).putExtra(EXTRA_BOOK, id))
+            context.startActivity(intent(context, id))
         }
     }
 }
@@ -833,6 +848,9 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         ReadAloud(
             context,
             ReaderHooks(
+                bookId = book.id,
+                bookTitle = book.title,
+                chapterTitle = { controller.chapterTitles[controller.chapter] ?: "Capítulo ${controller.chapter + 1}" },
                 web = { web },
                 chapter = { controller.chapter },
                 isLastChapter = { controller.chapter >= controller.spine.lastIndex },
@@ -852,9 +870,8 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
 
     DisposableEffect(web) { onDispose { web.destroy() } }
     DisposableEffect(voice) { onDispose { voice.release() } }
+    // La lectura en voz alta sigue al salir de la app o apagar la pantalla (ReadingService)
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { save() }
-    // Primer paso: se lee con la app delante; al salir o apagar la pantalla se pausa
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { voice.pause() }
 
     // Teclado y botones de volumen: otra forma de pasar página, también con lector de pantalla
     DisposableEffect(controller) {

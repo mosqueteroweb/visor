@@ -2,7 +2,7 @@
 
 Visor de archivos para Android. Solo muestra: no edita ni modifica nada.
 
-Aparece en «Abrir con» y en «Compartir» de cualquier app, y no pide ningún permiso: lee únicamente el archivo que se le entrega.
+Aparece en «Abrir con» y en «Compartir» de cualquier app, y no pide ningún permiso: lee únicamente el archivo que se le entrega. No tiene acceso a internet ni al almacenamiento; los únicos permisos que declara (se conceden al instalar, sin preguntar) son los de seguir leyendo un libro en voz alta con la pantalla apagada.
 
 ## Qué abre
 
@@ -33,7 +33,7 @@ Por defecto se lee por páginas: un toque en el lateral derecho avanza, en el iz
 
 También se pasa página con los botones de volumen, el teclado o los botones de la barra inferior, y arrastrando la barra de progreso se salta a cualquier punto del libro.
 
-**Leer en voz alta** (botón de auriculares): usa la voz del sistema, sin internet ni permisos nuevos. Resalta la frase que suena, pasa de página y de capítulo sola, y tiene pausa y velocidad (0,75× a 2×). Mientras suena, los botones de volumen son para el volumen. Se pausa al recibir una llamada, al quitar los auriculares o al salir de la app; la pantalla no se apaga mientras lee. El motor de voz solo se pone en marcha al pulsar el botón, así abrir un libro sigue siendo igual de rápido.
+**Leer en voz alta** (botón de auriculares): usa la voz del sistema, sin internet. Resalta la frase que suena, pasa de página y de capítulo sola, y tiene pausa y velocidad (0,75× a 2×). Sigue leyendo con la pantalla apagada o desde otra app, con controles en la notificación, en la pantalla de bloqueo y en los botones de los auriculares; al tocar la notificación se vuelve al libro. Mientras suena, los botones de volumen son para el volumen. Se pausa al recibir una llamada o al quitar los auriculares. El motor de voz solo se pone en marcha al pulsar el botón, así abrir un libro sigue siendo igual de rápido.
 
 El código que traiga un libro no se ejecuta, la app no tiene permiso de internet, y un libro no puede abrir enlaces por su cuenta: los externos piden confirmación al tocarlos.
 

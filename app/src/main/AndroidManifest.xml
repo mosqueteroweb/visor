@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Sin permisos: la app solo lee el archivo que el usuario le entrega. -->
+    <!-- Sin permisos de datos ni de internet: la app solo lee el archivo que el usuario le entrega. -->
+
+    <!-- Solo para leer libros en voz alta con la pantalla apagada: se conceden al instalar, sin preguntar.
+         Primer plano de tipo reproducción y mantener el procesador despierto entre capítulos. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- No es un permiso: deja ver el motor de voz del sistema para leer libros en voz alta -->
     <queries>
@@ -61,10 +67,20 @@
         </activity>
 
         <!-- Lector de ePub: no se recrea al plegar o girar, para no perder el punto de lectura -->
+        <!-- En su propia tarea y único: la notificación de la lectura en voz alta vuelve a él -->
         <activity
             android:name=".libros.ReaderActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.visor.archivos.lector"
+            android:autoRemoveFromRecents="true"
             android:exported="false" />
+
+        <!-- Lectura en voz alta con la pantalla apagada: notificación con controles -->
+        <service
+            android:name=".libros.ReadingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Solo para reenviar a otras apps el texto recibido por «Compartir» -->
         <provider

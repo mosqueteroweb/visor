@@ -150,6 +150,9 @@ private const val SPEECH_SCRIPT = """
 
 /** Lo que la lectura en voz alta necesita del lector, sin depender de cómo está hecho. */
 class ReaderHooks(
+    val bookId: String,
+    val bookTitle: String,
+    val chapterTitle: () -> String,
     val web: () -> WebView,
     val chapter: () -> Int,
     val isLastChapter: () -> Boolean,
@@ -227,6 +230,8 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
     fun start() {
         if (active) return
         active = true
+        ReadingService.claim(this)
+        showNotification()
         if (tts == null) {
             preparing = true
             tts = TextToSpeech(context.applicationContext) { status -> main.post { onEngine(status) } }
@@ -263,6 +268,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         waitingNextChapter = false
         sentences = emptyList()
         sentencesChapter = -1
+        ReadingService.release(this)
         runCatching { hooks.web().evaluateJavascript("window.__t && __t.clear()", null) }
     }
 
@@ -346,8 +352,11 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
             val list = json?.optJSONArray("s")
             val found = if (list == null) emptyList() else List(list.length()) { list.optString(it) }
             val sameText = keepIndex && found == sentences
+            if (chapter != sentencesChapter) {
+                sentencesChapter = chapter
+                showNotification()
+            }
             sentences = found
-            sentencesChapter = chapter
             index = if (sameText) index.coerceIn(0, maxOf(0, found.lastIndex)) else json?.optInt("i", 0) ?: 0
             setLanguage(json?.optString("lang"))
             when {
@@ -430,8 +439,20 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         return b to i
     }
 
+    /** Notificación y controles de la pantalla de bloqueo: con ellos se sigue leyendo con la pantalla apagada. */
+    private fun showNotification() {
+        if (!active) return
+        ReadingService.update(
+            context.applicationContext,
+            this,
+            ReadingService.State(hooks.bookId, hooks.bookTitle, hooks.chapterTitle(), playing),
+        )
+    }
+
     private fun updatePlaying(value: Boolean) {
+        val changed = playing != value
         playing = value
+        if (changed) showNotification()
         hooks.keepScreenOn(value)
         if (value && !noisyRegistered) {
             ContextCompat.registerReceiver(context, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
