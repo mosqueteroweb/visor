@@ -59,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -87,6 +88,9 @@ import com.visor.archivos.core.DocInfo
 import com.visor.archivos.core.Docs
 import com.visor.archivos.core.FileKind
 import com.visor.archivos.core.JsonFormat
+import com.visor.archivos.core.Office
+import com.visor.archivos.core.OfficeDoc
+import com.visor.archivos.core.OfficeException
 import com.visor.archivos.core.Pgn
 import com.visor.archivos.core.PgnGame
 import com.visor.archivos.core.Syntax
@@ -106,6 +110,7 @@ import com.visor.archivos.viewers.ImageViewer
 import com.visor.archivos.viewers.PdfViewer
 import com.visor.archivos.viewers.Printer
 import com.visor.archivos.viewers.SearchState
+import com.visor.archivos.viewers.SpreadsheetViewer
 import com.visor.archivos.viewers.TableViewer
 import com.visor.archivos.viewers.TextViewer
 import com.visor.archivos.viewers.extractPdfText
@@ -180,7 +185,7 @@ class ViewerActivity : ComponentActivity() {
     }
 }
 
-private enum class ViewMode { TEXT, MARKDOWN, TABLE, IMAGE, PDF, HEX }
+private enum class ViewMode { TEXT, MARKDOWN, TABLE, OFFICE, IMAGE, PDF, HEX }
 
 private sealed interface Load<out T> {
     data object Loading : Load<Nothing>
@@ -216,6 +221,9 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     var showInfo by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var loadedDoc by remember { mutableStateOf<TextDoc?>(null) }
+    var loadedOffice by remember { mutableStateOf<OfficeDoc?>(null) }
+    var officeTextDoc by remember { mutableStateOf<TextDoc?>(null) }
+    var selectedSheet by rememberSaveable(uri) { mutableIntStateOf(0) }
     val loadedText = loadedDoc?.text
     // null = automático: se formatea solo si el JSON viene en líneas larguísimas
     var formatJson by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -226,6 +234,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     val viewerPrefs = remember { context.getSharedPreferences("visor", Context.MODE_PRIVATE) }
     // 115 %: un punto más grande que el tamaño estándar, cómodo con presbicia leve
     var textScale by remember { mutableStateOf(viewerPrefs.getInt("escalaTexto", 115)) }
+    var pdfDark by remember { mutableStateOf(viewerPrefs.getBoolean("pdfOscuro", false)) }
     var pgnChoices by remember { mutableStateOf<Pair<ChessSite, List<PgnGame>>?>(null) }
     val search = remember { SearchState() }
     val scope = rememberCoroutineScope()
@@ -239,25 +248,37 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     val natural = when (doc?.kind) {
         FileKind.TEXT -> if (Csv.isCsv(doc.name, doc.mime)) ViewMode.TABLE else ViewMode.TEXT
         FileKind.MARKDOWN -> ViewMode.MARKDOWN
+        FileKind.OFFICE -> ViewMode.OFFICE
         FileKind.IMAGE -> ViewMode.IMAGE
         FileKind.PDF -> ViewMode.PDF
         FileKind.BINARY, FileKind.EPUB -> ViewMode.HEX
         null -> null
     }
     val mode = forced ?: natural
-    val showsRows = mode == ViewMode.TEXT || (mode == ViewMode.MARKDOWN && showSource)
+    val officeDoc = loadedOffice as? OfficeDoc.Document
+    val officeSpreadsheet = loadedOffice as? OfficeDoc.Spreadsheet
+    val officeSheet = officeSpreadsheet?.let { s -> s.sheets.getOrNull(selectedSheet.coerceIn(0, s.sheets.lastIndex.coerceAtLeast(0))) }
+    val officeAsRows = mode == ViewMode.OFFICE && officeDoc != null && showSource
+    val officeAsTable = mode == ViewMode.OFFICE && officeSpreadsheet != null
+    val showsRows = mode == ViewMode.TEXT || (mode == ViewMode.MARKDOWN && showSource) || officeAsRows
+    val showsTable = mode == ViewMode.TABLE || officeAsTable
 
     val pdfAsText = doc?.kind == FileKind.PDF && mode == ViewMode.TEXT && pdfTextSupported
-    val canSearch = showsRows || mode == ViewMode.TABLE || (mode == ViewMode.PDF && pdfTextSupported)
-    val hasText = showsRows || mode == ViewMode.MARKDOWN || mode == ViewMode.TABLE || (mode == ViewMode.PDF && pdfTextSupported)
+    val canSearch = showsRows || showsTable || (mode == ViewMode.PDF && pdfTextSupported) || (mode == ViewMode.OFFICE && officeDoc != null)
+    val hasText = showsRows || mode == ViewMode.MARKDOWN || showsTable || (mode == ViewMode.OFFICE && officeDoc != null) || (mode == ViewMode.PDF && pdfTextSupported)
     val isJson = doc != null && mode == ViewMode.TEXT && !pdfAsText && TypeDetector.syntaxFor(doc.name, doc.mime) == Syntax.JSON
     val activity = context as? android.app.Activity
     val isPgn = doc != null && mode == ViewMode.TEXT && natural == ViewMode.TEXT && TypeDetector.isPgn(doc.name, doc.mime)
+    val activeTextDoc = if (officeAsRows) officeTextDoc else loadedDoc
 
     BackHandler(enabled = search.open) { search.close() }
-    LaunchedEffect(mode, showSource) {
+    LaunchedEffect(mode) {
         search.close()
         if (mode != ViewMode.TEXT && mode != ViewMode.MARKDOWN && mode != ViewMode.TABLE) loadedDoc = null
+        if (mode != ViewMode.OFFICE) {
+            loadedOffice = null
+            officeTextDoc = null
+        }
     }
 
     fun print() {
@@ -269,6 +290,10 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
             ViewMode.IMAGE -> Printer.image(activity, uri, name)
             ViewMode.MARKDOWN -> if (text != null) { if (showSource) Printer.text(activity, text, name) else Printer.markdown(activity, text, name) }
             ViewMode.TABLE -> if (text != null) Printer.table(activity, Csv.parse(text), name)
+            ViewMode.OFFICE -> when {
+                officeDoc != null -> if (showSource) Printer.text(activity, officeDoc.plainText, name) else Printer.markdown(activity, officeDoc.markdown, name)
+                officeSheet != null -> Printer.table(activity, officeSheet.table, "$name — ${officeSheet.name}")
+            }
             ViewMode.TEXT -> if (text != null) Printer.text(activity, text, name)
             ViewMode.HEX, null -> Unit
         }
@@ -276,13 +301,17 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
 
     fun copyAll() {
         val text = loadedText
-        if (mode == ViewMode.PDF) {
-            scope.launch {
+        when {
+            mode == ViewMode.PDF -> scope.launch {
                 val extracted = runCatching { extractPdfText(context, uri) }.getOrDefault("")
                 if (extracted.isBlank()) toast(context, "Este PDF no tiene texto que copiar") else copyText(context, extracted)
             }
-        } else if (text != null) {
-            copyText(context, text)
+            mode == ViewMode.OFFICE && officeDoc != null -> copyText(context, officeDoc.plainText)
+            mode == ViewMode.OFFICE && officeSheet != null -> {
+                val tsv = Office.tableToTsv(officeSheet.table)
+                if (tsv.isBlank()) toast(context, "La hoja está vacía") else copyText(context, tsv)
+            }
+            text != null -> copyText(context, text)
         }
     }
 
@@ -301,7 +330,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                             if (doc != null) {
                                 Text(
                                     listOfNotNull(
-                                        kindLabel(doc.kind, doc.name),
+                                        loadedOffice?.format?.label ?: kindLabel(doc.kind, doc.name),
                                         sizeLabel(doc.size),
                                         // Avisa de que las líneas ya no son las del archivo original
                                         "formateado".takeIf { isJson && jsonFormatted },
@@ -314,7 +343,12 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                         }
                     },
                     actions = {
-                        if (canSearch) IconButton(onClick = { search.open = true }) { Icon(Icons.Filled.Search, "Buscar") }
+                        if (canSearch) {
+                            IconButton(onClick = {
+                                if (mode == ViewMode.OFFICE && officeDoc != null && !showSource) showSource = true
+                                search.open = true
+                            }) { Icon(Icons.Filled.Search, "Buscar") }
+                        }
                         if (doc != null) {
                             IconButton(onClick = { openElsewhere(context, doc, Intent.ACTION_SEND, isPgn) }) { Icon(Icons.Filled.Share, "Compartir") }
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
@@ -323,19 +357,34 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                 fun entry(label: String, action: () -> Unit) =
                                     DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
 
+                                if (mode == ViewMode.PDF) {
+                                    entry(if (pdfDark) "Modo claro" else "Modo oscuro") {
+                                        pdfDark = !pdfDark
+                                        viewerPrefs.edit().putBoolean("pdfOscuro", pdfDark).apply()
+                                    }
+                                }
                                 if (mode == ViewMode.MARKDOWN) {
-                                    entry(if (showSource) "Ver con formato" else "Ver código fuente") { showSource = !showSource }
+                                    entry(if (showSource) "Ver con formato" else "Ver código fuente") {
+                                        search.close()
+                                        showSource = !showSource
+                                    }
+                                }
+                                if (mode == ViewMode.OFFICE && officeDoc != null) {
+                                    entry(if (showSource) "Ver con formato" else "Ver texto plano") {
+                                        search.close()
+                                        showSource = !showSource
+                                    }
                                 }
                                 if (showsRows) entry(if (wrap) "No ajustar líneas" else "Ajustar líneas") { wrap = !wrap }
                                 if (isJson) entry(if (jsonFormatted) "Ver JSON original" else "Formatear JSON") { formatJson = !jsonFormatted }
                                 if (mode != ViewMode.IMAGE && mode != ViewMode.PDF) entry("Tamaño de letra…") { showTextSize = true }
                                 if (showsRows) entry("Ir a la línea…") { showGoTo = true }
                                 if (showsRows) entry("Copiar líneas…") { showCopyLines = true }
-                                if (mode == ViewMode.TABLE) entry("Ir a la fila…") { showGoTo = true }
+                                if (showsTable) entry("Ir a la fila…") { showGoTo = true }
                                 if (hasText) entry("Copiar todo el texto") { copyAll() }
                                 if (hasText) HorizontalDivider()
                                 if (forced != null) entry("Vista original") { forced = null }
-                                if (mode != ViewMode.TEXT && natural != ViewMode.TEXT && natural != ViewMode.MARKDOWN) {
+                                if (mode != ViewMode.TEXT && natural != ViewMode.TEXT && natural != ViewMode.MARKDOWN && natural != ViewMode.OFFICE) {
                                     entry(if (natural == ViewMode.PDF && pdfTextSupported) "Ver texto del PDF" else "Ver como texto") { forced = ViewMode.TEXT }
                                 }
                                 if (mode != ViewMode.HEX) entry("Ver en hexadecimal") { forced = ViewMode.HEX }
@@ -378,7 +427,62 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
             is Load.Failed -> CenteredMessage("No se puede abrir", state.message, Modifier.padding(padding))
             is Load.Ready -> when (mode) {
                 ViewMode.IMAGE -> ImageViewer(uri, state.value.name, onViewAsHex = { forced = ViewMode.HEX }, modifier = Modifier.padding(padding))
-                ViewMode.PDF -> PdfViewer(uri, bottom, search, onViewAsHex = { forced = ViewMode.HEX }, modifier = topOnly)
+                ViewMode.PDF -> PdfViewer(uri, bottom, search, darkMode = pdfDark, onViewAsHex = { forced = ViewMode.HEX }, modifier = topOnly)
+                ViewMode.OFFICE -> {
+                    val officeState by produceState<Load<Pair<OfficeDoc, TextDoc?>>>(Load.Loading, uri) {
+                        value = try {
+                            withContext(Dispatchers.IO) {
+                                val parsed = Docs.open(context, uri).use { Office.parse(it, state.value.name, state.value.mime) }
+                                val textDoc = (parsed as? OfficeDoc.Document)?.let {
+                                    withContext(Dispatchers.Default) {
+                                        TextDoc.build(DecodedText(it.plainText, "UTF-8"), Syntax.NONE, it.truncated)
+                                    }
+                                }
+                                Load.Ready(parsed to textDoc)
+                            }
+                        } catch (e: OfficeException) {
+                            Load.Failed(e.message ?: "No se ha podido leer el documento.")
+                        } catch (e: Throwable) {
+                            Load.Failed(errorMessage(e))
+                        }
+                    }
+                    LaunchedEffect(officeState) {
+                        val ready = (officeState as? Load.Ready)?.value
+                        loadedOffice = ready?.first
+                        officeTextDoc = ready?.second
+                    }
+                    when (val o = officeState) {
+                        Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        is Load.Failed -> CenteredMessage(
+                            title = "No se puede abrir el documento",
+                            detail = o.message,
+                            modifier = Modifier.padding(padding),
+                            action = { TextButton(onClick = { forced = ViewMode.HEX }) { Text("Ver en hexadecimal") } },
+                        )
+                        is Load.Ready -> {
+                            val (office, plainDoc) = o.value
+                            WithNotice(OFFICE_CUT_NOTICE.takeIf { office.truncated }, topOnly) {
+                                val fill = Modifier.weight(1f)
+                                when (office) {
+                                    is OfficeDoc.Document -> when {
+                                        office.plainText.isEmpty() -> CenteredMessage("Documento vacío", "No contiene texto visible.", fill)
+                                        showSource && plainDoc != null -> TextViewer(plainDoc, wrap, search, listState, bottom, fill)
+                                        else -> MarkdownView(office.markdown, bottom, fill)
+                                    }
+                                    is OfficeDoc.Spreadsheet -> SpreadsheetViewer(
+                                        sheets = office.sheets,
+                                        selectedSheet = selectedSheet,
+                                        onSelectSheet = { selectedSheet = it },
+                                        search = search,
+                                        listState = listState,
+                                        contentPadding = bottom,
+                                        modifier = fill,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 ViewMode.HEX -> {
                     val bytes by produceState<Load<Pair<ByteArray, Boolean>>>(Load.Loading, uri) {
                         value = try {
@@ -461,7 +565,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
         )
     }
 
-    val textDoc = loadedDoc
+    val textDoc = activeTextDoc
     if (showCopyLines && textDoc != null) {
         // Propone las líneas que hay ahora en pantalla
         fun lineAt(index: Int) = (index.coerceIn(0, textDoc.rows.lastIndex) downTo 0).firstNotNullOfOrNull { textDoc.rows[it].number } ?: 1
@@ -484,15 +588,15 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     }
 
     if (showGoTo) {
-        val table = mode == ViewMode.TABLE
+        val table = showsTable
         GoToDialog(
             label = if (table) "Número de fila" else "Número de línea",
-            max = if (table) null else loadedDoc?.lineCount,
+            max = if (table) null else activeTextDoc?.lineCount,
             onDismiss = { showGoTo = false },
             onGo = { number ->
                 showGoTo = false
                 // En la tabla la cabecera ocupa la posición 0, así que la fila N está en N
-                val index = if (table) number else loadedDoc?.rows?.indexOfFirst { it.number == number } ?: -1
+                val index = if (table) number else activeTextDoc?.rows?.indexOfFirst { it.number == number } ?: -1
                 if (index >= 0) scope.launch { listState.scrollToItem(index) }
             },
         )
@@ -565,6 +669,7 @@ private fun EpubHandoff(doc: DocInfo, onDone: () -> Unit) {
 
 private const val TEXT_CUT_NOTICE = "Archivo grande: solo se muestran los primeros 4 MB."
 private const val HEX_CUT_NOTICE = "Archivo grande: solo se muestran los primeros 8 MB."
+private const val OFFICE_CUT_NOTICE = "Documento grande: solo se muestra una parte del contenido."
 
 /** Contenido con un aviso fijo encima, a la vista desde el primer momento. */
 @Composable

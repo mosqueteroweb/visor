@@ -1,7 +1,7 @@
 package com.visor.archivos.core
 
 /** Cómo se va a mostrar un archivo. */
-enum class FileKind { TEXT, MARKDOWN, IMAGE, PDF, EPUB, BINARY }
+enum class FileKind { TEXT, MARKDOWN, IMAGE, PDF, EPUB, OFFICE, BINARY }
 
 /** Familias de sintaxis que sabe colorear [Highlighter]. */
 enum class Syntax { NONE, C_LIKE, HASH, KEY_VALUE, JSON, MARKUP, SQL, PGN }
@@ -13,6 +13,17 @@ enum class Syntax { NONE, C_LIKE, HASH, KEY_VALUE, JSON, MARKUP, SQL, PGN }
 object TypeDetector {
 
     private val markdownExt = setOf("md", "markdown", "mdown", "mkd")
+    private val officeExt = setOf("docx", "xlsx", "pptx", "odt", "ods", "odp")
+    private val odfMimes = setOf(
+        "application/vnd.oasis.opendocument.text",
+        "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.oasis.opendocument.presentation",
+    )
+    private val ooxmlMimes = setOf(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
     private val heifBrands = setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1", "avif", "avis")
 
     fun detect(head: ByteArray, name: String?, mime: String?): FileKind {
@@ -20,11 +31,14 @@ object TypeDetector {
         val m = mime?.lowercase().orEmpty()
 
         if (startsWith(head, "%PDF-")) return FileKind.PDF
-        // Un ePub es un ZIP cuya primera entrada declara su tipo
-        if (bytesAt(head, 0, 0x50, 0x4B, 0x03, 0x04) &&
-            (asciiAt(head, 30, 28) == "mimetypeapplication/epub+zip" || ext == "epub" || m == "application/epub+zip")
-        ) {
-            return FileKind.EPUB
+        if (isZip(head)) {
+            // Un ePub o un documento OpenDocument son ZIP cuya primera entrada declara su tipo
+            if (asciiAt(head, 30, 28) == "mimetypeapplication/epub+zip" || ext == "epub" || m == "application/epub+zip") {
+                return FileKind.EPUB
+            }
+            if (hasOdfMimetypeHeader(head) || ext in officeExt || m in odfMimes || m in ooxmlMimes) {
+                return FileKind.OFFICE
+            }
         }
         if (isRasterImage(head)) return FileKind.IMAGE
         if (startsWith(head, "BM") && (ext == "bmp" || m == "image/bmp" || m == "image/x-ms-bmp")) return FileKind.IMAGE
@@ -91,6 +105,11 @@ object TypeDetector {
         }
         return control * 100 <= h.size * 2
     }
+
+    fun isZip(h: ByteArray): Boolean = bytesAt(h, 0, 0x50, 0x4B, 0x03, 0x04)
+
+    private fun hasOdfMimetypeHeader(h: ByteArray): Boolean =
+        odfMimes.any { mime -> asciiAt(h, 30, 8 + mime.length) == "mimetype$mime" }
 
     private fun startsWith(h: ByteArray, ascii: String) = asciiAt(h, 0, ascii.length) == ascii
 

@@ -269,3 +269,150 @@ class LimitsTest {
         }
     }
 }
+
+class OfficeTest {
+    private fun zipBytes(vararg entries: Pair<String, String>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((name, content) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test fun `deteccion de ofimatica por cabecera y por zip`() {
+        val odtHead = "PK\u0003\u0004".toByteArray(Charsets.ISO_8859_1) + ByteArray(26) +
+            "mimetypeapplication/vnd.oasis.opendocument.text".toByteArray(Charsets.ISO_8859_1)
+        assertEquals(FileKind.OFFICE, TypeDetector.detect(odtHead, "archivo.bin", null))
+
+        val docxZip = zipBytes("word/document.xml" to "<w:document><w:body/></w:document>")
+        assertEquals(FileKind.OFFICE, TypeDetector.detect(docxZip, "informe.docx", null))
+        assertTrue(Office.isOfficeZip(docxZip.inputStream()))
+
+        val plainZip = zipBytes("hola.txt" to "mundo")
+        assertTrue(!Office.isOfficeZip(plainZip.inputStream()))
+        assertEquals(FileKind.BINARY, TypeDetector.detect(plainZip, "archivo.zip", null))
+    }
+
+    @Test fun `docx con titulos estilos listas tablas y cambios borrados`() {
+        val styles = """<?xml version="1.0"?>
+            <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:style w:type="paragraph" w:styleId="Ttulo1"><w:name w:val="heading 1"/></w:style>
+            </w:styles>"""
+        val doc = """<?xml version="1.0"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:pPr><w:pStyle w:val="Ttulo1"/></w:pPr><w:r><w:t>Resumen</w:t></w:r></w:p>
+                <w:p>
+                  <w:r><w:t xml:space="preserve">Texto </w:t></w:r>
+                  <w:r><w:rPr><w:b/></w:rPr><w:t>en negrita</w:t></w:r>
+                  <w:r><w:t xml:space="preserve"> y </w:t></w:r>
+                  <w:r><w:rPr><w:i/></w:rPr><w:t>cursiva</w:t></w:r>
+                  <w:del><w:r><w:delText> borrado</w:delText></w:r></w:del>
+                </w:p>
+                <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>Primero</w:t></w:r></w:p>
+                <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr><w:r><w:t>Subpunto</w:t></w:r></w:p>
+                <w:tbl>
+                  <w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>2|3</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+              </w:body>
+            </w:document>"""
+        val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream()) as OfficeDoc.Document
+        assertEquals(OfficeFormat.DOCX, parsed.format)
+        assertTrue("# Resumen" in parsed.markdown)
+        assertTrue("Texto **en negrita** y *cursiva*" in parsed.markdown)
+        assertTrue("borrado" !in parsed.plainText)
+        assertTrue("- Primero\n  - Subpunto" in parsed.markdown)
+        assertTrue("| A | B |\n| --- | --- |\n| 1 | 2\\|3 |" in parsed.markdown)
+    }
+
+    @Test fun `xlsx con varias hojas cadenas compartidas y fechas`() {
+        val wb = """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <sheets><sheet name="Ventas" sheetId="1" r:id="rId1"/><sheet name="Notas" sheetId="2" r:id="rId2"/></sheets></workbook>"""
+        val rels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
+            <Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>"""
+        val ss = """<sst><si><t>Producto</t></si><si><t>Manzana</t></si></sst>"""
+        val styles = """<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"""
+        val sheet1 = """<worksheet><sheetData>
+            <row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>Fecha</t></is></c></row>
+            <row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" t="b"><v>1</v></c><c r="C2" s="1"><v>45321</v></c></row>
+        </sheetData></worksheet>"""
+        val sheet2 = """<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>OK</t></is></c></row></sheetData></worksheet>"""
+
+        val data = zipBytes(
+            "xl/workbook.xml" to wb,
+            "xl/_rels/workbook.xml.rels" to rels,
+            "xl/sharedStrings.xml" to ss,
+            "xl/styles.xml" to styles,
+            "xl/worksheets/sheet1.xml" to sheet1,
+            "xl/worksheets/sheet2.xml" to sheet2,
+        )
+        val parsed = Office.parse(data.inputStream()) as OfficeDoc.Spreadsheet
+        assertEquals(OfficeFormat.XLSX, parsed.format)
+        assertEquals(listOf("Ventas", "Notas"), parsed.sheets.map { it.name })
+        assertEquals(listOf("Producto", "", "Fecha"), parsed.sheets[0].table.header)
+        assertEquals(listOf(listOf("Manzana", "TRUE", "2024-01-30")), parsed.sheets[0].table.rows)
+        assertEquals("Producto\t\tFecha\nManzana\tTRUE\t2024-01-30", Office.tableToTsv(parsed.sheets[0].table))
+        assertEquals(26, Office.parseCellColumn("AA1"))
+    }
+
+    @Test fun `pptx respeta orden de diapositivas por r_id`() {
+        val pres = """<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>"""
+        val rels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId1" Target="slides/slide1.xml"/>
+            <Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"""
+        val s1 = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Segunda en orden</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"""
+        val s2 = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Portada</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"""
+
+        val parsed = Office.parse(
+            zipBytes(
+                "ppt/presentation.xml" to pres,
+                "ppt/_rels/presentation.xml.rels" to rels,
+                "ppt/slides/slide1.xml" to s1,
+                "ppt/slides/slide2.xml" to s2,
+            ).inputStream(),
+        ) as OfficeDoc.Document
+        assertEquals(OfficeFormat.PPTX, parsed.format)
+        assertTrue(parsed.markdown.indexOf("### Portada") < parsed.markdown.indexOf("Segunda en orden"))
+    }
+
+    @Test fun `odt ods y odp con repeticiones y cifrado`() {
+        val odtContent = """<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+            <office:body><office:text><text:h text:outline-level="1">Acta</text:h><text:p>Hola<text:s text:c="2"/>mundo</text:p></office:text></office:body></office:document-content>"""
+        val odt = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.text", "content.xml" to odtContent).inputStream()) as OfficeDoc.Document
+        assertEquals(OfficeFormat.ODT, odt.format)
+        assertEquals("# Acta\n\nHola  mundo", odt.markdown)
+
+        val odsContent = """<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+            <office:body><office:spreadsheet><table:table table:name="Datos">
+              <table:table-row><table:table-cell><text:p>Col1</text:p></table:table-cell><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Col4</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row>
+              <table:table-row table:number-rows-repeated="100000"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>"""
+        val ods = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.spreadsheet", "content.xml" to odsContent).inputStream()) as OfficeDoc.Spreadsheet
+        assertEquals(OfficeFormat.ODS, ods.format)
+        assertEquals(listOf("Col1", "", "", "Col4"), ods.sheets.single().table.header)
+        assertTrue(ods.sheets.single().table.rows.isEmpty())
+
+        val odpContent = """<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+            <office:body><office:presentation><draw:page draw:name="Intro"><draw:frame><draw:text-box><text:p>Bienvenida</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>"""
+        val odp = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.presentation", "content.xml" to odpContent).inputStream()) as OfficeDoc.Document
+        assertEquals(OfficeFormat.ODP, odp.format)
+        assertTrue("## Diapositiva 1 — Intro" in odp.markdown && "Bienvenida" in odp.markdown)
+
+        val encrypted = zipBytes(
+            "mimetype" to "application/vnd.oasis.opendocument.text",
+            "META-INF/manifest.xml" to "<manifest><file-entry><encryption-data/></file-entry></manifest>",
+            "content.xml" to "cifrado",
+        )
+        val err = runCatching { Office.parse(encrypted.inputStream()) }.exceptionOrNull()
+        assertTrue(err is OfficeException && err.protectedByPassword)
+    }
+}

@@ -47,6 +47,15 @@ fun kindLabel(kind: FileKind, name: String): String {
     return when (kind) {
         FileKind.PDF -> "PDF"
         FileKind.EPUB -> "Libro ePub"
+        FileKind.OFFICE -> when (ext) {
+            "DOCX" -> "Documento Word"
+            "XLSX" -> "Hoja Excel"
+            "PPTX" -> "Presentación PowerPoint"
+            "ODT" -> "Documento ODT"
+            "ODS" -> "Hoja ODS"
+            "ODP" -> "Presentación ODP"
+            else -> ext?.let { "Ofimática $it" } ?: "Ofimática"
+        }
         FileKind.MARKDOWN -> "Markdown"
         FileKind.IMAGE -> ext?.let { "Imagen $it" } ?: "Imagen"
         FileKind.TEXT -> ext?.let { "Texto $it" } ?: "Texto"

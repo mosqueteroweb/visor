@@ -14,8 +14,9 @@ Aparece en «Abrir con» y en «Compartir» de cualquier app, y no pide ningún 
 | Markdown | Con formato o en código fuente |
 | Partidas PGN | Como texto resaltado, con botones para analizarlas en chess.com o en Lichess (si hay varias, se elige cuál) |
 | Libros ePub | Lector por páginas (una o dos por pantalla) o en vertical continuo, con índice, tamaño y tipo de letra, temas claro, sepia y oscuro, pantalla completa y recuerdo del punto de lectura. Sin DRM |
+| Ofimática ligera | DOCX, ODT, PPTX y ODP como texto con formato (títulos, listas, tablas y diapositivas) o texto plano con búsqueda; XLSX y ODS como tablas con pestañas por hoja y conversión de fechas. Solo formatos modernos sin contraseña (no respeta maquetación exacta) |
 | Imágenes | JPG, PNG, WebP, GIF, HEIC, AVIF, BMP y SVG, con zoom |
-| PDF | Páginas continuas, zoom con dos dedos o doble toque, búsqueda de texto y vista solo texto |
+| PDF | Páginas continuas, zoom con dos dedos o doble toque, modo oscuro opcional, búsqueda de texto y vista solo texto |
 | Cualquier otro | Volcado hexadecimal |
 
 El tipo se decide por el contenido del archivo, no por su extensión. Desde el menú se puede forzar la vista de texto o la hexadecimal.

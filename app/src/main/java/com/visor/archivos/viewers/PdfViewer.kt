@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,6 +75,23 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM = 4f
 private const val MAX_BITMAP_PIXELS = 16_000_000L
+
+/**
+ * Inversión de luminancia con rotación de matiz de 180° y contraste suavizado:
+ * el blanco pasa a gris muy oscuro (#121212), el negro a claro (#EBEBEB) y los colores conservan su tono.
+ */
+private val DarkPdfColorFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+             0.488f, -1.216f, -0.122f, 0f, 235f,
+            -0.362f, -0.366f, -0.122f, 0f, 235f,
+            -0.362f, -1.216f,  0.728f, 0f, 235f,
+             0f,      0f,      0f,     1f,   0f,
+        ),
+    ),
+)
+private val DarkPdfPageColor = Color(0xFF121212)
+private val DarkPdfCanvasColor = Color(0xFF0A0A0A)
 
 /** PDF abierto. PdfRenderer solo admite una página abierta a la vez, de ahí el cerrojo. */
 /** La búsqueda y la extracción de texto de PDF existen en el sistema desde Android 15. */
@@ -205,7 +224,14 @@ private sealed interface PdfState {
 }
 
 @Composable
-fun PdfViewer(uri: Uri, contentPadding: PaddingValues, search: SearchState, onViewAsHex: () -> Unit, modifier: Modifier = Modifier) {
+fun PdfViewer(
+    uri: Uri,
+    contentPadding: PaddingValues,
+    search: SearchState,
+    darkMode: Boolean = false,
+    onViewAsHex: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val state by produceState<PdfState>(PdfState.Loading, uri) {
         value = withContext(Dispatchers.IO) {
@@ -231,13 +257,13 @@ fun PdfViewer(uri: Uri, contentPadding: PaddingValues, search: SearchState, onVi
         )
         is PdfState.Ready -> {
             DisposableEffect(s.doc) { onDispose { s.doc.close() } }
-            PdfPages(s.doc, contentPadding, search, modifier)
+            PdfPages(s.doc, contentPadding, search, darkMode, modifier)
         }
     }
 }
 
 @Composable
-private fun PdfPages(doc: PdfDoc, contentPadding: PaddingValues, search: SearchState, modifier: Modifier) {
+private fun PdfPages(doc: PdfDoc, contentPadding: PaddingValues, search: SearchState, darkMode: Boolean, modifier: Modifier) {
     val listState = rememberLazyListState()
     val hScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -278,7 +304,8 @@ private fun PdfPages(doc: PdfDoc, contentPadding: PaddingValues, search: SearchS
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+    val canvasColor = if (darkMode) DarkPdfCanvasColor else MaterialTheme.colorScheme.surfaceContainer
+    BoxWithConstraints(modifier.fillMaxSize().background(canvasColor)) {
         val baseWidth = maxWidth
         val basePx = with(LocalDensity.current) { baseWidth.roundToPx() }
         val fallbackRatio = doc.ratios.firstOrNull()?.takeIf { it > 0f } ?: 0.707f
@@ -317,7 +344,7 @@ private fun PdfPages(doc: PdfDoc, contentPadding: PaddingValues, search: SearchS
                 .horizontalScroll(hScroll),
         ) {
             items(doc.pageCount, key = { it }) { index ->
-                PdfPage(doc, index, (basePx * zoom).toInt(), baseWidth * zoom, fallbackRatio, hitsByPage[index].orEmpty(), search.current)
+                PdfPage(doc, index, (basePx * zoom).toInt(), baseWidth * zoom, fallbackRatio, darkMode, hitsByPage[index].orEmpty(), search.current)
             }
         }
 
@@ -344,6 +371,7 @@ private fun PdfPage(
     widthPx: Int,
     width: androidx.compose.ui.unit.Dp,
     fallbackRatio: Float,
+    darkMode: Boolean,
     hits: List<IndexedValue<PdfHit>>,
     currentHit: Int,
 ) {
@@ -364,7 +392,7 @@ private fun PdfPage(
         Modifier
             .width(width)
             .aspectRatio(ratio)
-            .background(Color.White)
+            .background(if (darkMode) DarkPdfPageColor else Color.White)
             .drawWithContent {
                 drawContent()
                 val pageWidth = doc.widths[index]
@@ -383,6 +411,7 @@ private fun PdfPage(
                 bitmap = it.asImageBitmap(),
                 contentDescription = "Página ${index + 1}",
                 contentScale = ContentScale.FillBounds,
+                colorFilter = if (darkMode) DarkPdfColorFilter else null,
                 modifier = Modifier.fillMaxSize(),
             )
         }

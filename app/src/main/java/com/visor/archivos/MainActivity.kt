@@ -175,7 +175,7 @@ private fun HomeScreen() {
         } else if (recents.isEmpty()) {
             CenteredMessage(
                 title = "Todavía no has abierto nada",
-                detail = "Pulsa «Abrir archivo», o elige Visor en «Abrir con» o «Compartir» desde otra app.\n\nTexto y código, Markdown, tablas, imágenes y PDF.",
+                detail = "Pulsa «Abrir archivo», o elige Visor en «Abrir con» o «Compartir» desde otra app.\n\nTexto y código, Markdown, tablas, ofimática, imágenes y PDF.",
                 modifier = Modifier.padding(padding),
             )
         } else {
@@ -219,6 +219,10 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onRemove: () -> Unit) 
         FileKind.MARKDOWN -> "MD" to MaterialTheme.colorScheme.secondaryContainer
         FileKind.TEXT -> "TXT" to MaterialTheme.colorScheme.primaryContainer
         FileKind.EPUB -> "EPUB" to MaterialTheme.colorScheme.secondaryContainer
+        FileKind.OFFICE -> {
+            val ext = recent.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 } ?: "DOC"
+            ext to MaterialTheme.colorScheme.primaryContainer
+        }
         FileKind.BINARY -> "BIN" to MaterialTheme.colorScheme.surfaceContainerHighest
     }
     val whenOpened = DateUtils.getRelativeTimeSpanString(recent.openedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()

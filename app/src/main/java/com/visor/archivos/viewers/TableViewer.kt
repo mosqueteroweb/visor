@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,10 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.visor.archivos.core.Csv
+import com.visor.archivos.core.OfficeSheet
 import com.visor.archivos.core.Table
 import com.visor.archivos.ui.LocalTextScale
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +52,6 @@ import kotlinx.coroutines.withContext
 private const val MAX_CELL_CHARS = 36
 
 /** CSV/TSV como tabla: cabecera fija, columnas al ancho de su contenido y desplazamiento en ambos ejes. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TableViewer(
     text: String,
@@ -64,8 +68,55 @@ fun TableViewer(
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
+    TableViewer(t, search, listState, contentPadding, modifier)
+}
+
+/** Hoja de cálculo (XLSX/ODS) con selector de pestañas si tiene más de una hoja. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SpreadsheetViewer(
+    sheets: List<OfficeSheet>,
+    selectedSheet: Int,
+    onSelectSheet: (Int) -> Unit,
+    search: SearchState,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    if (sheets.isEmpty()) {
+        CenteredMessage("Hoja vacía", "El archivo no contiene hojas.", modifier)
+        return
+    }
+    val index = selectedSheet.coerceIn(0, sheets.lastIndex)
+    LaunchedEffect(index) { listState.scrollToItem(0) }
+    Column(modifier.fillMaxSize()) {
+        if (sheets.size > 1) {
+            SecondaryScrollableTabRow(selectedTabIndex = index, edgePadding = 12.dp) {
+                sheets.forEachIndexed { i, sheet ->
+                    Tab(
+                        selected = i == index,
+                        onClick = { onSelectSheet(i) },
+                        text = { Text(sheet.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+        }
+        TableViewer(sheets[index].table, search, listState, contentPadding, Modifier.weight(1f))
+    }
+}
+
+/** Tabla ya analizada: cabecera fija, columnas al ancho de su contenido y desplazamiento en ambos ejes. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TableViewer(
+    t: Table,
+    search: SearchState,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
     if (t.columns == 0) {
-        CenteredMessage("Tabla vacía", "El archivo no contiene filas.", modifier)
+        CenteredMessage("Tabla vacía", "La hoja no contiene filas.", modifier)
         return
     }
 
