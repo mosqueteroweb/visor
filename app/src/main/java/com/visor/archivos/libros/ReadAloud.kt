@@ -195,6 +195,14 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
     var rate by mutableFloatStateOf(prefs().getFloat(RATE_KEY, 1f))
         private set
 
+    /** Idioma del libro que no tiene ningún motor de voz instalado: el lector pregunta qué hacer. */
+    var missingVoice by mutableStateOf<String?>(null)
+        private set
+
+    /** ¿Está instalado el motor de Google? Si no, se ofrece instalarlo. */
+    var googleVoiceInstalled = true
+        private set
+
     private val main = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(AudioManager::class.java)
     private var tts: TextToSpeech? = null
@@ -218,6 +226,14 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
 
     /** Mientras el lector desplaza el texto a mano, la voz no lo mueve. */
     private var following = true
+
+    /** Motor en uso (null: el predeterminado del sistema) y si tiene el idioma del libro. */
+    private var enginePackage: String? = null
+    private var languageOk = true
+    private val triedEngines = HashSet<String>()
+
+    /** El lector ha aceptado oírlo con una voz de otro idioma. */
+    private var anyVoice = false
 
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -281,6 +297,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
     }
 
     fun stop() {
+        missingVoice = null
         batch++
         collectToken++
         pausedByFocus = false
@@ -337,9 +354,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
 
     fun release() {
         stop()
-        tts?.shutdown()
-        tts = null
-        ready = false
+        resetEngine()
     }
 
     private fun onEngine(status: Int) {
@@ -354,6 +369,11 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
             return
         }
         ready = true
+        configure(engine)
+        if (active) collect(fromView = true, speak = true)
+    }
+
+    private fun configure(engine: TextToSpeech) {
         engine.setAudioAttributes(attributes)
         engine.setSpeechRate(rate)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -370,7 +390,6 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
                 main.post { onSentenceDone(id) }
             }
         })
-        if (active) collect(fromView = true, speak = true)
     }
 
     private fun collect(fromView: Boolean, speak: Boolean, keepIndex: Boolean = false) {
@@ -393,7 +412,16 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
             }
             sentences = found
             index = if (sameText) index.coerceIn(0, maxOf(0, found.lastIndex)) else json?.optInt("i", 0) ?: 0
-            setLanguage(json?.optString("lang"))
+            if (!setLanguage(json?.optString("lang")) && !anyVoice && found.isNotEmpty() && (speak || playing)) {
+                // Este motor no tiene el idioma del libro: se busca otro antes de leerlo con una voz equivocada
+                if (playing) {
+                    batch++
+                    tts?.stop()
+                    updatePlaying(false)
+                }
+                lookForVoice()
+                return@evaluateJavascript
+            }
             when {
                 found.isEmpty() -> if (speak || playing) nextChapterOrEnd() else Unit
                 speak -> speakFrom(index)
@@ -402,16 +430,97 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         }
     }
 
-    private fun setLanguage(tag: String?) {
-        val engine = tts ?: return
+    /** Pone el idioma del libro (o el del móvil si no lo dice) y responde si este motor lo tiene. */
+    private fun setLanguage(tag: String?): Boolean {
+        val engine = tts ?: return false
         val clean = tag?.trim()?.ifEmpty { null }
-        if (clean == language) return
+        if (clean == language) return languageOk
         language = clean
-        val locale = clean?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
-        val result = engine.setLanguage(locale)
-        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            engine.setLanguage(Locale.getDefault())
+        languageOk = available(engine.setLanguage(localeOf(clean)))
+        return languageOk
+    }
+
+    private fun localeOf(tag: String?): Locale = tag?.let { Locale.forLanguageTag(it) }?.takeIf { it.language.isNotEmpty() } ?: Locale.getDefault()
+
+    private fun available(result: Int) = result >= TextToSpeech.LANG_AVAILABLE
+
+    /**
+     * Muchos móviles traen un motor de voz con pocos idiomas (solo inglés y chino, por ejemplo). Si el
+     * del sistema no tiene el idioma del libro, se prueba con los demás motores instalados.
+     */
+    private fun lookForVoice() {
+        val engine = tts ?: return
+        val locale = localeOf(language)
+        val engines = runCatching { engine.engines.map { it.name } }.getOrDefault(emptyList())
+        googleVoiceInstalled = GOOGLE_TTS in engines
+        triedEngines += enginePackage ?: runCatching { engine.defaultEngine }.getOrNull().orEmpty()
+        preparing = true
+        tryEngines(engines.filter { it !in triedEngines }, locale)
+    }
+
+    private fun tryEngines(candidates: List<String>, locale: Locale) {
+        if (!active) {
+            preparing = false
+            return
         }
+        val name = candidates.firstOrNull()
+        if (name == null) {
+            preparing = false
+            missingVoice = locale.getDisplayLanguage(Locale.getDefault()).ifEmpty { locale.toLanguageTag() }
+            return
+        }
+        triedEngines += name
+        var probe: TextToSpeech? = null
+        probe = TextToSpeech(context.applicationContext, { status ->
+            main.post {
+                val other = probe ?: return@post
+                if (status == TextToSpeech.SUCCESS && active && available(other.setLanguage(locale))) {
+                    tts?.shutdown()
+                    tts = other
+                    enginePackage = name
+                    languageOk = true
+                    preparing = false
+                    configure(other)
+                    speakFrom(index)
+                } else {
+                    other.shutdown()
+                    tryEngines(candidates.drop(1), locale)
+                }
+            }
+        }, name)
+    }
+
+    /** El lector prefiere oírlo con la voz que hay, aunque sea de otro idioma. */
+    fun readAnyway() {
+        missingVoice = null
+        anyVoice = true
+        if (active && ready) speakFrom(index)
+    }
+
+    /**
+     * Va a instalar una voz o a cambiar el motor: se deja de leer y se suelta el motor, así al volver
+     * y pulsar de nuevo se arranca con el motor y las voces nuevas.
+     */
+    fun changeVoice() {
+        missingVoice = null
+        stop()
+        resetEngine()
+    }
+
+    fun dismissMissingVoice() {
+        missingVoice = null
+        stop()
+    }
+
+    private fun resetEngine() {
+        tts?.shutdown()
+        tts = null
+        ready = false
+        language = null
+        languageOk = true
+        enginePackage = null
+        triedEngines.clear()
+        anyVoice = false
     }
 
     private fun speakFrom(start: Int) {
@@ -520,6 +629,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
     companion object {
         private const val RATE_KEY = "velocidadVoz"
         private const val AHEAD = 4
+        const val GOOGLE_TTS = "com.google.android.tts"
         val rates = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     }
 }

@@ -1085,6 +1085,39 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         )
     }
 
+    voice.missingVoice?.let { language ->
+        AlertDialog(
+            onDismissRequest = voice::dismissMissingVoice,
+            title = { Text("Falta la voz en $language") },
+            text = {
+                Text(
+                    if (voice.googleVoiceInstalled) {
+                        "Ningún motor de voz del móvil tiene $language. En Ajustes de voz, elige «Servicios de voz de Google» " +
+                            "como motor preferido y descarga la voz en $language desde su rueda de ajustes. Después vuelve a pulsar los auriculares."
+                    } else {
+                        "Ningún motor de voz del móvil tiene $language. Instala «Servicios de voz de Google» (gratis), elígelo " +
+                            "como motor preferido en Ajustes de voz y descarga la voz en $language. Después vuelve a pulsar los auriculares."
+                    },
+                )
+            },
+            confirmButton = {
+                Row {
+                    if (!voice.googleVoiceInstalled) {
+                        TextButton(onClick = {
+                            voice.changeVoice()
+                            openVoiceStore(context)
+                        }) { Text("Instalar") }
+                    }
+                    TextButton(onClick = {
+                        voice.changeVoice()
+                        openVoiceSettings(context)
+                    }) { Text("Ajustes de voz") }
+                }
+            },
+            dismissButton = { TextButton(onClick = voice::readAnyway) { Text("Leer igualmente") } },
+        )
+    }
+
     if (showSpeed) {
         AlertDialog(
             onDismissRequest = { showSpeed = false },
@@ -1224,6 +1257,26 @@ private fun TocList(controller: ReaderController, onSelect: (TocEntry) -> Unit) 
                     .clickable { onSelect(entry) }
                     .padding(start = (24 + 16 * entry.depth).dp, end = 24.dp, top = 12.dp, bottom = 12.dp),
             )
+        }
+    }
+}
+
+/** Ajustes de salida de texto a voz del sistema; si la capa del fabricante no los tiene, los generales. */
+private fun openVoiceSettings(context: Context) {
+    val tts = Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(tts) }.onFailure {
+        runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
+/** Ficha de las voces de Google en la tienda (o en la web, si no hay tienda). */
+private fun openVoiceStore(context: Context) {
+    val id = ReadAloud.GOOGLE_TTS
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }
