@@ -42,6 +42,17 @@ private const val SPEECH_SCRIPT = """
   var SKIP = {SCRIPT:1, STYLE:1, NOSCRIPT:1, RT:1, RP:1, svg:1, SVG:1, TITLE:1};
   var INLINE = /^(inline|contents|ruby)/;
   var CLOSE = /[»"”’)\]]/;
+  // Abreviaturas frecuentes: su punto no acaba la frase (sin él, la voz hace una pausa en «Sr. García»)
+  var ABBR = {};
+  ('sr sra srta sres sras dr dra dres dras d dña ud uds vd vds lic ing arq prof profa sto sta pág págs pp cap caps vol vols núm nº art fig ej aprox av avda cía col dpto ed admón atte etc ss mr mrs ms st vs p.ej e.g i.e a.c d.c s.a').split(' ').forEach(function(w){ ABBR[w] = 1; });
+  function abbreviation(text){
+    // El texto acaba en el punto: se mira la palabra que lo precede
+    if (/^\d+\.$/.test(text)) return true;
+    var m = /([\p{L}.º]+)\.$/u.exec(text);
+    if (!m) return false;
+    var w = m[1].toLowerCase();
+    return w.length === 1 || ABBR[w] === 1;
+  }
   var blocks = new Map();
   function skipped(n){
     for (var p = n.parentNode; p && p !== b; p = p.parentNode) {
@@ -98,12 +109,16 @@ private const val SPEECH_SCRIPT = """
           cur.text += c; cur.en = n; cur.eo = i + 1;
           var next = s[i + 1];
           var end = '.!?…'.indexOf(c) >= 0 && (next === undefined || /\s/.test(next) || CLOSE.test(next));
+          if (end && c === '.' && next !== undefined && abbreviation(cur.text)) end = false;
           if (end) {
             while (i + 1 < s.length && CLOSE.test(s[i + 1])) { i++; cur.text += s[i]; cur.eo = i + 1; }
             flush();
           } else if (cur.text.length > 280 && /\s/.test(c) && /[,;:]\s$/.test(cur.text.slice(-2) + c)) {
             flush();
           } else if (cur.text.length > 420 && /\s/.test(c)) {
+            flush();
+          } else if (cur.text.length >= 1000) {
+            // Texto sin espacios (tablas, enlaces): el motor no acepta frases demasiado largas
             flush();
           }
         }
@@ -152,6 +167,8 @@ private const val SPEECH_SCRIPT = """
 class ReaderHooks(
     val bookId: String,
     val bookTitle: String,
+    /** Portada guardada en la estantería, para la tarjeta de la pantalla de bloqueo. */
+    val cover: String?,
     val chapterTitle: () -> String,
     val web: () -> WebView,
     val chapter: () -> Int,
@@ -195,6 +212,12 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
     private var waitingNextChapter = false
     private var userMoved = false
     private var pausedByFocus = false
+
+    /** Última frase entregada al motor: se le dan unas pocas por delante, no el capítulo entero. */
+    private var queued = -1
+
+    /** Mientras el lector desplaza el texto a mano, la voz no lo mueve. */
+    private var following = true
 
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -284,6 +307,16 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         if (active) userMoved = true
     }
 
+    /**
+     * En vertical continuo, el lector desplaza el texto con el dedo: mientras lo hace la voz no lo
+     * mueve, y al soltarlo sigue leyendo desde lo que se ve.
+     */
+    fun userScrolling(on: Boolean) {
+        if (!active) return
+        following = !on
+        if (!on && ready) collect(fromView = true, speak = playing)
+    }
+
     /** El capítulo está maquetado: tras cargar uno nuevo, cambiar la letra o pasar página a mano. */
     fun laidOut() {
         if (!active || !ready) return
@@ -315,7 +348,9 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         if (status != TextToSpeech.SUCCESS) {
             Toast.makeText(context, "No hay ninguna voz instalada. Instala una en Ajustes › Sistema › Idiomas › Salida de texto a voz.", Toast.LENGTH_LONG).show()
             tts = null
-            active = false
+            engine.shutdown()
+            // Quita también la notificación, que se puso al empezar
+            stop()
             return
         }
         ready = true
@@ -390,19 +425,33 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         val myBatch = ++batch
         index = start
         engine.stop()
-        val params = Bundle()
-        for (i in start..sentences.lastIndex) {
-            engine.speak(sentences[i], if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, params, "$myBatch:$i")
-        }
+        engine.speak(sentences[start], TextToSpeech.QUEUE_FLUSH, Bundle(), "$myBatch:$start")
+        queued = start
+        queueAhead(start)
         updatePlaying(true)
         mark(start, follow = true)
+    }
+
+    /**
+     * Mantiene unas frases en cola por delante de la que suena: sin huecos entre frases y sin dar al
+     * motor miles de golpe en un capítulo largo, que bloquearía la app un momento.
+     */
+    private fun queueAhead(current: Int) {
+        val engine = tts ?: return
+        val until = minOf(current + AHEAD, sentences.lastIndex)
+        while (queued < until) {
+            queued++
+            engine.speak(sentences[queued], TextToSpeech.QUEUE_ADD, Bundle(), "$batch:$queued")
+        }
     }
 
     private fun onSentenceStart(id: String) {
         val (b, i) = parse(id) ?: return
         if (b != batch) return
         index = i
+        queueAhead(i)
         mark(i, follow = true)
+        ReadingService.stillReading(this)
     }
 
     private fun onSentenceDone(id: String) {
@@ -424,7 +473,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
 
     private fun mark(i: Int, follow: Boolean) {
         runCatching {
-            hooks.web().evaluateJavascript("window.__t ? __t.mark($i, $follow) : ''") { raw ->
+            hooks.web().evaluateJavascript("window.__t ? __t.mark($i, ${follow && following}) : ''") { raw ->
                 val result = raw?.trim('"').orEmpty()
                 if (result.isNotEmpty()) hooks.onPage(result)
             }
@@ -445,7 +494,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         ReadingService.update(
             context.applicationContext,
             this,
-            ReadingService.State(hooks.bookId, hooks.bookTitle, hooks.chapterTitle(), playing),
+            ReadingService.State(hooks.bookId, hooks.bookTitle, hooks.chapterTitle(), playing, hooks.cover),
         )
     }
 
@@ -470,6 +519,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
 
     companion object {
         private const val RATE_KEY = "velocidadVoz"
+        private const val AHEAD = 4
         val rates = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     }
 }

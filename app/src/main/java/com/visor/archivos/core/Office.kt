@@ -364,7 +364,8 @@ object Office {
         private val basedOn: Map<String, String>,
     ) {
         fun heading(id: String): Int = resolve(id) { headings[it] } ?: 0
-        fun listLevel(id: String): Int? = resolve(id) { lists[it] }
+        // NO_LIST (numId="0") corta la herencia: el estilo quita la lista que traiga su padre
+        fun listLevel(id: String): Int? = resolve(id) { lists[it] }?.takeIf { it != NO_LIST }
 
         // Sigue la cadena basedOn (con tope, por si hay ciclos) hasta encontrar el dato.
         private fun <T> resolve(id: String, get: (String) -> T?): T? {
@@ -375,6 +376,10 @@ object Office {
                 current = basedOn[c]
             }
             return null
+        }
+
+        companion object {
+            const val NO_LIST = -1
         }
     }
 
@@ -388,6 +393,7 @@ object Office {
                 var level = 0
                 var inNumPr = false
                 var hasNum = false
+                var noNum = false
                 var listLevel = 0
 
                 override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
@@ -396,6 +402,7 @@ object Office {
                             styleId = attributes.attr("styleid")?.lowercase(Locale.ROOT)
                             level = 0
                             hasNum = false
+                            noNum = false
                             listLevel = 0
                         }
                         "name" -> if (styleId != null && level == 0) {
@@ -412,7 +419,10 @@ object Office {
                         }
                         "numpr" -> if (styleId != null) inNumPr = true
                         // numId="0" quita la numeración heredada
-                        "numid" -> if (inNumPr) hasNum = attributes.attr("val") != "0"
+                        "numid" -> if (inNumPr) {
+                            hasNum = attributes.attr("val") != "0"
+                            noNum = !hasNum
+                        }
                         "ilvl" -> if (inNumPr) listLevel = attributes.attr("val")?.toIntOrNull()?.coerceIn(0, 5) ?: 0
                     }
                 }
@@ -424,6 +434,7 @@ object Office {
                             val id = styleId
                             if (id != null && level in 1..6) headings[id] = level
                             if (id != null && hasNum) lists[id] = listLevel
+                            if (id != null && noNum) lists[id] = DocxStyles.NO_LIST
                             styleId = null
                         }
                     }

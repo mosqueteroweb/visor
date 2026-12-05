@@ -400,6 +400,7 @@ class OfficeTest {
               <w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
               <w:style w:type="paragraph" w:styleId="ListBullet2"><w:name w:val="List Bullet 2"/><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="2"/></w:numPr></w:pPr></w:style>
               <w:style w:type="paragraph" w:styleId="MiLista"><w:name w:val="Mi lista"/><w:basedOn w:val="ListBullet"/></w:style>
+              <w:style w:type="paragraph" w:styleId="SinLista"><w:name w:val="Sin lista"/><w:basedOn w:val="ListBullet"/><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:style>
             </w:styles>"""
         val doc = """<?xml version="1.0"?>
             <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -408,12 +409,15 @@ class OfficeTest {
                 <w:p><w:pPr><w:pStyle w:val="ListBullet2"/></w:pPr><w:r><w:t>Anidado</w:t></w:r></w:p>
                 <w:p><w:pPr><w:pStyle w:val="MiLista"/></w:pPr><w:r><w:t>Heredado</w:t></w:r></w:p>
                 <w:p><w:pPr><w:pStyle w:val="ListBullet"/><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>Sin vineta</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="SinLista"/></w:pPr><w:r><w:t>Estilo sin lista</w:t></w:r></w:p>
               </w:body>
             </w:document>"""
         val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream()) as OfficeDoc.Document
         assertTrue(parsed.markdown, "- Uno\n  - Anidado\n- Heredado" in parsed.markdown)
         assertTrue(parsed.markdown, "- Sin vineta" !in parsed.markdown)
         assertTrue(parsed.markdown, "Sin vineta" in parsed.markdown)
+        assertTrue(parsed.markdown, "- Estilo sin lista" !in parsed.markdown)
+        assertTrue(parsed.markdown, "Estilo sin lista" in parsed.markdown)
     }
 
     @Test fun `pptx vinetas por defecto en el cuerpo y no en cuadros de texto`() {

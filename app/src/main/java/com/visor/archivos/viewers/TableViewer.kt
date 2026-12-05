@@ -23,6 +23,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
@@ -215,14 +219,21 @@ private fun TableRow(
     background: Color,
     onOpen: (Int, String) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().background(background)) {
+    // Altura común: el fondo y la raya de la columna fija llegan hasta abajo aunque la celda ocupe varias líneas
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(background)) {
+        // Columna fija con fondo propio y raya: al desplazar, el texto cortado no se pega al número
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(gutter).padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier
+                .width(gutter)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
         )
+        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(Modifier.weight(1f).horizontalScroll(hScroll)) {
         widths.forEachIndexed { col, width ->
             val value = cells.getOrNull(col).orEmpty()

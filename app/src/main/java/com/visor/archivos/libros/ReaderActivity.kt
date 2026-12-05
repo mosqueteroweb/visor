@@ -163,6 +163,7 @@ private const val HOST = "libro.visor"
 /** Ruta reservada para los recursos de la app (tipos de letra), fuera del contenido del libro. */
 private const val OWN_PREFIX = "__visor/"
 private const val TWO_PAGES_MIN_DP = 600
+private const val SCROLL_IDLE_MS = 600L
 private val htmlExtensions = setOf("html", "htm", "xhtml")
 
 /** Únicos enlaces externos que un libro puede ofrecer; nada de llamadas ni enlaces a otras apps. */
@@ -395,6 +396,25 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
 
     /** El lector ha movido el texto a mano: la lectura en voz alta seguirá desde lo que se ve. */
     var onUserMove: () -> Unit = {}
+
+    /** En vertical continuo, el lector empieza (true) o acaba (false) de desplazar el texto con el dedo. */
+    var onUserScroll: (Boolean) -> Unit = {}
+
+    /** Hay un dedo sobre el texto: los desplazamientos de ahora son del lector, no de la voz. */
+    var touching = false
+        set(value) {
+            field = value
+            if (!value && userScrolling) {
+                web.removeCallbacks(endUserScroll)
+                web.postDelayed(endUserScroll, SCROLL_IDLE_MS)
+            }
+        }
+    private var userScrolling = false
+    private val endUserScroll = Runnable {
+        if (touching) return@Runnable
+        userScrolling = false
+        onUserScroll(false)
+    }
     var onRendererGone: () -> Unit = {}
     private var pending: Float? = null
     private var pendingAnchor: String? = null
@@ -477,6 +497,15 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
     fun onScrolled() {
         if (paged || restoring) return
         fraction = web.scrollFraction()
+        if (touching || userScrolling) {
+            if (!userScrolling) {
+                userScrolling = true
+                onUserScroll(true)
+            }
+            // Acaba cuando el texto deja de moverse, también tras el impulso del dedo
+            web.removeCallbacks(endUserScroll)
+            web.postDelayed(endUserScroll, SCROLL_IDLE_MS)
+        }
         // Guarda el punto de lectura cuando se deja de desplazar, por si el sistema cierra la app
         web.removeCallbacks(saveWhenIdle)
         web.postDelayed(saveWhenIdle, 1500)
@@ -696,6 +725,10 @@ private fun createWebView(context: Context, controller: ReaderController, textZo
         },
     )
     web.setOnTouchListener { _, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> controller.touching = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> controller.touching = false
+        }
         gestures.onTouchEvent(event)
         false
     }
@@ -850,6 +883,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             ReaderHooks(
                 bookId = book.id,
                 bookTitle = book.title,
+                cover = book.cover,
                 chapterTitle = { controller.chapterTitles[controller.chapter] ?: "Capítulo ${controller.chapter + 1}" },
                 web = { web },
                 chapter = { controller.chapter },
@@ -864,6 +898,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         ).also { voice ->
             controller.onLaidOut = voice::laidOut
             controller.onUserMove = voice::userMoved
+            controller.onUserScroll = voice::userScrolling
         }
     }
     var showSpeed by remember { mutableStateOf(false) }
@@ -1006,7 +1041,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
                 shadowElevation = 3.dp,
             ) {
-                IconButton(onClick = voice::toggle) {
+                IconButton(onClick = voice::toggle, enabled = !voice.preparing) {
                     if (voice.playing) Icon(VoiceIcons.Pause, "Pausar lectura") else Icon(Icons.Filled.PlayArrow, "Seguir leyendo")
                 }
             }

@@ -22,8 +22,7 @@ private val Light = lightColorScheme(primary = Color(0xFF1F5FA8), secondary = Co
 private val Dark = darkColorScheme(primary = Color(0xFFA6C8FF), secondary = Color(0xFFBAC7E4))
 
 @Composable
-fun VisorTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun VisorTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     val scheme = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

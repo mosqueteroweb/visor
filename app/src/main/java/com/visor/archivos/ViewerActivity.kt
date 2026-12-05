@@ -104,6 +104,10 @@ import com.visor.archivos.core.TypeDetector
 import com.visor.archivos.libros.Library
 import com.visor.archivos.libros.ReaderActivity
 import com.visor.archivos.ui.ScaledContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.visor.archivos.ui.VisorTheme
 import com.visor.archivos.ui.kindLabel
 import com.visor.archivos.ui.sizeLabel
@@ -281,8 +285,11 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     var returnFraction by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(search.open) {
         if (!search.open && sourceForSearch) {
-            val total = listState.layoutInfo.totalItemsCount
-            returnFraction = if (total > 1) listState.firstVisibleItemIndex.toFloat() / (total - 1) else 0f
+            // Como en la vista con formato, la proporción es la del principio de la pantalla sobre lo
+            // que se puede desplazar: el total menos las líneas que caben a la vez
+            val info = listState.layoutInfo
+            val scrollable = info.totalItemsCount - info.visibleItemsInfo.size
+            returnFraction = if (scrollable > 0) (listState.firstVisibleItemIndex.toFloat() / scrollable).coerceIn(0f, 1f) else 0f
             sourceForSearch = false
             showSource = false
         }
@@ -330,238 +337,249 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            if (search.open) {
-                SearchBar(search, hint = "mín. 2 letras".takeIf { mode == ViewMode.PDF && search.query.trim().length == 1 })
-            } else {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-                    },
-                    title = {
-                        Column {
-                            Text(doc?.name ?: "Abriendo…", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                            if (doc != null) {
-                                Text(
-                                    listOfNotNull(
-                                        loadedOffice?.format?.label ?: kindLabel(doc.kind, doc.name),
-                                        sizeLabel(doc.size),
-                                        // Avisa de que las líneas ya no son las del archivo original
-                                        "formateado".takeIf { isJson && jsonFormatted },
-                                    ).joinToString(" · "),
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (canSearch) {
-                            IconButton(onClick = {
-                                if (mode == ViewMode.OFFICE && officeDoc != null && !showSource) {
-                                    showSource = true
-                                    sourceForSearch = true
-                                }
-                                search.open = true
-                            }) { Icon(Icons.Filled.Search, "Buscar") }
-                        }
-                        if (doc != null) {
-                            IconButton(onClick = { openElsewhere(context, doc, Intent.ACTION_SEND, isPgn) }) { Icon(Icons.Filled.Share, "Compartir") }
-                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                @Composable
-                                fun entry(label: String, action: () -> Unit) =
-                                    DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
-
-                                if (mode == ViewMode.PDF) {
-                                    entry(if (pdfDark) "Modo claro" else "Modo oscuro") {
-                                        pdfDark = !pdfDark
-                                        viewerPrefs.edit().putBoolean("pdfOscuro", pdfDark).apply()
-                                    }
-                                }
-                                if (mode == ViewMode.MARKDOWN) {
-                                    entry(if (showSource) "Ver con formato" else "Ver código fuente") {
-                                        search.close()
-                                        showSource = !showSource
-                                    }
-                                }
-                                if (mode == ViewMode.OFFICE && officeDoc != null) {
-                                    entry(if (showSource) "Ver con formato" else "Ver texto plano") {
-                                        sourceForSearch = false
-                                        search.close()
-                                        showSource = !showSource
-                                    }
-                                }
-                                if (showsRows) entry(if (wrap) "No ajustar líneas" else "Ajustar líneas") { wrap = !wrap }
-                                if (isJson) entry(if (jsonFormatted) "Ver JSON original" else "Formatear JSON") { formatJson = !jsonFormatted }
-                                if (mode != ViewMode.IMAGE && mode != ViewMode.PDF) entry("Tamaño de letra…") { showTextSize = true }
-                                if (showsRows) entry("Ir a la línea…") { showGoTo = true }
-                                if (showsRows) entry("Copiar líneas…") { showCopyLines = true }
-                                if (showsTable) entry("Ir a la fila…") { showGoTo = true }
-                                if (hasText) entry("Copiar todo el texto") { copyAll() }
-                                if (hasText) HorizontalDivider()
-                                if (forced != null) entry("Vista original") { forced = null }
-                                if (mode != ViewMode.TEXT && natural != ViewMode.TEXT && natural != ViewMode.MARKDOWN && natural != ViewMode.OFFICE) {
-                                    entry(if (natural == ViewMode.PDF && pdfTextSupported) "Ver texto del PDF" else "Ver como texto") { forced = ViewMode.TEXT }
-                                }
-                                if (mode != ViewMode.HEX) entry("Ver en hexadecimal") { forced = ViewMode.HEX }
-                                HorizontalDivider()
-                                entry("Información") { showInfo = true }
-                                if (mode != ViewMode.HEX) entry("Imprimir") { print() }
-                                entry("Abrir con otra app") { openElsewhere(context, doc, Intent.ACTION_VIEW, isPgn) }
-                            }
-                        }
-                    },
-                )
-            }
-        },
-        floatingActionButton = {
-            val text = loadedText
-            if (isPgn && text != null && !search.open) {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (site in ChessSite.entries) {
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                val games = Pgn.games(text)
-                                if (games.size > 1) pgnChoices = site to games else analyze(context, site, games.firstOrNull()?.text ?: text)
-                            },
-                            icon = { Text(site.icon, fontSize = 22.sp) },
-                            text = { Text("Analizar en ${site.label}") },
-                        )
-                    }
-                }
-            }
-        },
-    ) { padding ->
-        // Los visores ocupan toda la pantalla y reciben el hueco inferior como relleno del contenido
-        val topOnly = Modifier.padding(top = padding.calculateTopPadding())
-        // Con el botón de chess.com, hueco extra para que no tape las últimas líneas
-        val bottom = PaddingValues(bottom = padding.calculateBottomPadding() + if (isPgn) 168.dp else 8.dp)
-
-        ScaledContent(textScale / 100f) {
-        when (val state = info) {
-            Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is Load.Failed -> CenteredMessage("No se puede abrir", state.message, Modifier.padding(padding))
-            is Load.Ready -> when (mode) {
-                ViewMode.IMAGE -> ImageViewer(uri, state.value.name, onViewAsHex = { forced = ViewMode.HEX }, modifier = Modifier.padding(padding))
-                ViewMode.PDF -> PdfViewer(uri, bottom, search, darkMode = pdfDark, onViewAsHex = { forced = ViewMode.HEX }, modifier = topOnly)
-                ViewMode.OFFICE -> {
-                    val officeState by produceState<Load<Pair<OfficeDoc, TextDoc?>>>(Load.Loading, uri) {
-                        value = try {
-                            withContext(Dispatchers.IO) {
-                                val parsed = Docs.open(context, uri).use { Office.parse(it, state.value.name, state.value.mime) }
-                                val textDoc = (parsed as? OfficeDoc.Document)?.let {
-                                    withContext(Dispatchers.Default) {
-                                        TextDoc.build(DecodedText(it.plainText, "UTF-8"), Syntax.NONE, it.truncated)
-                                    }
-                                }
-                                Load.Ready(parsed to textDoc)
-                            }
-                        } catch (e: OfficeException) {
-                            Load.Failed(e.message ?: "No se ha podido leer el documento.")
-                        } catch (e: Throwable) {
-                            Load.Failed(errorMessage(e))
-                        }
-                    }
-                    LaunchedEffect(officeState) {
-                        val ready = (officeState as? Load.Ready)?.value
-                        loadedOffice = ready?.first
-                        officeTextDoc = ready?.second
-                    }
-                    when (val o = officeState) {
-                        Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        is Load.Failed -> CenteredMessage(
-                            title = "No se puede abrir el documento",
-                            detail = o.message,
-                            modifier = Modifier.padding(padding),
-                            action = { TextButton(onClick = { forced = ViewMode.HEX }) { Text("Ver en hexadecimal") } },
-                        )
-                        is Load.Ready -> {
-                            val (office, plainDoc) = o.value
-                            WithNotice(OFFICE_CUT_NOTICE.takeIf { office.truncated }, topOnly) {
-                                val fill = Modifier.weight(1f)
-                                when (office) {
-                                    is OfficeDoc.Document -> when {
-                                        office.plainText.isEmpty() -> CenteredMessage("Documento vacío", "No contiene texto visible.", fill)
-                                        showSource && plainDoc != null -> TextViewer(plainDoc, wrap, search, listState, bottom, fill)
-                                        else -> MarkdownView(office.markdown, bottom, fill, startFraction = returnFraction)
-                                    }
-                                    is OfficeDoc.Spreadsheet -> SpreadsheetViewer(
-                                        sheets = office.sheets,
-                                        selectedSheet = selectedSheet,
-                                        onSelectSheet = { selectedSheet = it },
-                                        search = search,
-                                        listState = listState,
-                                        contentPadding = bottom,
-                                        modifier = fill,
+    // PDF en modo oscuro: también la barra de arriba y la de estado, para no deslumbrar de noche
+    val systemDark = isSystemInDarkTheme()
+    val darkChrome = systemDark || (mode == ViewMode.PDF && pdfDark)
+    val view = LocalView.current
+    SideEffect {
+        activity?.window?.let { WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = !darkChrome }
+    }
+    VisorTheme(dark = darkChrome) {
+        Scaffold(
+            topBar = {
+                if (search.open) {
+                    SearchBar(search, hint = "mín. 2 letras".takeIf { mode == ViewMode.PDF && search.query.trim().length == 1 })
+                } else {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                        },
+                        title = {
+                            Column {
+                                Text(doc?.name ?: "Abriendo…", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                if (doc != null) {
+                                    Text(
+                                        listOfNotNull(
+                                            loadedOffice?.format?.label ?: kindLabel(doc.kind, doc.name),
+                                            sizeLabel(doc.size),
+                                            // Avisa de que las líneas ya no son las del archivo original
+                                            "formateado".takeIf { isJson && jsonFormatted },
+                                        ).joinToString(" · "),
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                        }
-                    }
-                }
-                ViewMode.HEX -> {
-                    val bytes by produceState<Load<Pair<ByteArray, Boolean>>>(Load.Loading, uri) {
-                        value = try {
-                            Load.Ready(Docs.readLimited(context, uri, MAX_HEX_BYTES))
-                        } catch (e: Throwable) {
-                            Load.Failed(errorMessage(e))
-                        }
-                    }
-                    when (val b = bytes) {
-                        Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        is Load.Failed -> CenteredMessage("No se puede abrir", b.message, Modifier.padding(padding))
-                        is Load.Ready -> WithNotice(HEX_CUT_NOTICE.takeIf { b.value.second }, topOnly) {
-                            HexViewer(b.value.first, b.value.second, bottom, Modifier.weight(1f))
-                        }
-                    }
-                }
-                ViewMode.TEXT, ViewMode.MARKDOWN, ViewMode.TABLE, null -> {
-                    val text by produceState<Load<TextDoc>>(Load.Loading, uri, pdfAsText, formatJson, isJson) {
-                        value = try {
-                            if (pdfAsText) {
-                                val extracted = extractPdfText(context, uri)
-                                withContext(Dispatchers.Default) {
-                                    Load.Ready(TextDoc.build(DecodedText(extracted, "UTF-8"), Syntax.NONE, false))
-                                }
-                            } else {
-                                val (bytes, truncated) = Docs.readLimited(context, uri, MAX_TEXT_BYTES)
-                                withContext(Dispatchers.Default) {
-                                    val syntax = TypeDetector.syntaxFor(state.value.name, state.value.mime)
-                                    val decoded = TextDecoder.decode(bytes, truncated)
-                                    // Un JSON cortado por el límite de tamaño no se puede sangrar con garantías
-                                    val pretty = isJson && !truncated && (formatJson ?: JsonFormat.looksMinified(decoded.text))
-                                    jsonFormatted = pretty
-                                    val shown = if (pretty) DecodedText(JsonFormat.pretty(decoded.text), decoded.charset) else decoded
-                                    Load.Ready(TextDoc.build(shown, syntax, truncated))
+                        },
+                        actions = {
+                            if (canSearch) {
+                                IconButton(onClick = {
+                                    if (mode == ViewMode.OFFICE && officeDoc != null && !showSource) {
+                                        showSource = true
+                                        sourceForSearch = true
+                                    }
+                                    search.open = true
+                                }) { Icon(Icons.Filled.Search, "Buscar") }
+                            }
+                            if (doc != null) {
+                                IconButton(onClick = { openElsewhere(context, doc, Intent.ACTION_SEND, isPgn) }) { Icon(Icons.Filled.Share, "Compartir") }
+                                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    @Composable
+                                    fun entry(label: String, action: () -> Unit) =
+                                        DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
+
+                                    if (mode == ViewMode.PDF) {
+                                        entry(if (pdfDark) "Modo claro" else "Modo oscuro") {
+                                            pdfDark = !pdfDark
+                                            viewerPrefs.edit().putBoolean("pdfOscuro", pdfDark).apply()
+                                        }
+                                    }
+                                    if (mode == ViewMode.MARKDOWN) {
+                                        entry(if (showSource) "Ver con formato" else "Ver código fuente") {
+                                            search.close()
+                                            showSource = !showSource
+                                        }
+                                    }
+                                    if (mode == ViewMode.OFFICE && officeDoc != null) {
+                                        entry(if (showSource) "Ver con formato" else "Ver texto plano") {
+                                            sourceForSearch = false
+                                            // La vuelta de una búsqueda anterior ya no vale
+                                            returnFraction = 0f
+                                            search.close()
+                                            showSource = !showSource
+                                        }
+                                    }
+                                    if (showsRows) entry(if (wrap) "No ajustar líneas" else "Ajustar líneas") { wrap = !wrap }
+                                    if (isJson) entry(if (jsonFormatted) "Ver JSON original" else "Formatear JSON") { formatJson = !jsonFormatted }
+                                    if (mode != ViewMode.IMAGE && mode != ViewMode.PDF) entry("Tamaño de letra…") { showTextSize = true }
+                                    if (showsRows) entry("Ir a la línea…") { showGoTo = true }
+                                    if (showsRows) entry("Copiar líneas…") { showCopyLines = true }
+                                    if (showsTable) entry("Ir a la fila…") { showGoTo = true }
+                                    if (hasText) entry("Copiar todo el texto") { copyAll() }
+                                    if (hasText) HorizontalDivider()
+                                    if (forced != null) entry("Vista original") { forced = null }
+                                    if (mode != ViewMode.TEXT && natural != ViewMode.TEXT && natural != ViewMode.MARKDOWN && natural != ViewMode.OFFICE) {
+                                        entry(if (natural == ViewMode.PDF && pdfTextSupported) "Ver texto del PDF" else "Ver como texto") { forced = ViewMode.TEXT }
+                                    }
+                                    if (mode != ViewMode.HEX) entry("Ver en hexadecimal") { forced = ViewMode.HEX }
+                                    HorizontalDivider()
+                                    entry("Información") { showInfo = true }
+                                    if (mode != ViewMode.HEX) entry("Imprimir") { print() }
+                                    entry("Abrir con otra app") { openElsewhere(context, doc, Intent.ACTION_VIEW, isPgn) }
                                 }
                             }
-                        } catch (e: Throwable) {
-                            Load.Failed(errorMessage(e))
+                        },
+                    )
+                }
+            },
+            floatingActionButton = {
+                val text = loadedText
+                if (isPgn && text != null && !search.open) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (site in ChessSite.entries) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    val games = Pgn.games(text)
+                                    if (games.size > 1) pgnChoices = site to games else analyze(context, site, games.firstOrNull()?.text ?: text)
+                                },
+                                icon = { Text(site.icon, fontSize = 22.sp) },
+                                text = { Text("Analizar en ${site.label}") },
+                            )
                         }
                     }
-                    LaunchedEffect(text) { loadedDoc = (text as? Load.Ready)?.value }
-                    when (val t = text) {
-                        Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        is Load.Failed -> CenteredMessage("No se puede abrir", t.message, Modifier.padding(padding))
-                        is Load.Ready -> when {
-                            t.value.text.isEmpty() && pdfAsText -> CenteredMessage("PDF sin texto", "Sus páginas son imágenes, así que no hay texto que extraer.", Modifier.padding(padding))
-                            t.value.text.isEmpty() -> CenteredMessage("Archivo vacío", "No contiene texto.", Modifier.padding(padding))
-                            else -> WithNotice(TEXT_CUT_NOTICE.takeIf { t.value.truncated }, topOnly) {
-                                val fill = Modifier.weight(1f)
-                                when {
-                                    mode == ViewMode.TABLE -> TableViewer(t.value.text, search, listState, bottom, fill)
-                                    showsRows -> TextViewer(t.value, wrap, search, listState, bottom, fill)
-                                    else -> MarkdownView(t.value.text, bottom, fill)
+                }
+            },
+        ) { padding ->
+            // Los visores ocupan toda la pantalla y reciben el hueco inferior como relleno del contenido
+            val topOnly = Modifier.padding(top = padding.calculateTopPadding())
+            // Con el botón de chess.com, hueco extra para que no tape las últimas líneas
+            val bottom = PaddingValues(bottom = padding.calculateBottomPadding() + if (isPgn) 168.dp else 8.dp)
+
+            ScaledContent(textScale / 100f) {
+            when (val state = info) {
+                Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                is Load.Failed -> CenteredMessage("No se puede abrir", state.message, Modifier.padding(padding))
+                is Load.Ready -> when (mode) {
+                    ViewMode.IMAGE -> ImageViewer(uri, state.value.name, onViewAsHex = { forced = ViewMode.HEX }, modifier = Modifier.padding(padding))
+                    ViewMode.PDF -> PdfViewer(uri, bottom, search, darkMode = pdfDark, onViewAsHex = { forced = ViewMode.HEX }, modifier = topOnly)
+                    ViewMode.OFFICE -> {
+                        val officeState by produceState<Load<Pair<OfficeDoc, TextDoc?>>>(Load.Loading, uri) {
+                            value = try {
+                                withContext(Dispatchers.IO) {
+                                    val parsed = Docs.open(context, uri).use { Office.parse(it, state.value.name, state.value.mime) }
+                                    val textDoc = (parsed as? OfficeDoc.Document)?.let {
+                                        withContext(Dispatchers.Default) {
+                                            TextDoc.build(DecodedText(it.plainText, "UTF-8"), Syntax.NONE, it.truncated)
+                                        }
+                                    }
+                                    Load.Ready(parsed to textDoc)
+                                }
+                            } catch (e: OfficeException) {
+                                Load.Failed(e.message ?: "No se ha podido leer el documento.")
+                            } catch (e: Throwable) {
+                                Load.Failed(errorMessage(e))
+                            }
+                        }
+                        LaunchedEffect(officeState) {
+                            val ready = (officeState as? Load.Ready)?.value
+                            loadedOffice = ready?.first
+                            officeTextDoc = ready?.second
+                        }
+                        when (val o = officeState) {
+                            Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            is Load.Failed -> CenteredMessage(
+                                title = "No se puede abrir el documento",
+                                detail = o.message,
+                                modifier = Modifier.padding(padding),
+                                action = { TextButton(onClick = { forced = ViewMode.HEX }) { Text("Ver en hexadecimal") } },
+                            )
+                            is Load.Ready -> {
+                                val (office, plainDoc) = o.value
+                                WithNotice(OFFICE_CUT_NOTICE.takeIf { office.truncated }, topOnly) {
+                                    val fill = Modifier.weight(1f)
+                                    when (office) {
+                                        is OfficeDoc.Document -> when {
+                                            office.plainText.isEmpty() -> CenteredMessage("Documento vacío", "No contiene texto visible.", fill)
+                                            showSource && plainDoc != null -> TextViewer(plainDoc, wrap, search, listState, bottom, fill)
+                                            else -> MarkdownView(office.markdown, bottom, fill, startFraction = returnFraction)
+                                        }
+                                        is OfficeDoc.Spreadsheet -> SpreadsheetViewer(
+                                            sheets = office.sheets,
+                                            selectedSheet = selectedSheet,
+                                            onSelectSheet = { selectedSheet = it },
+                                            search = search,
+                                            listState = listState,
+                                            contentPadding = bottom,
+                                            modifier = fill,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ViewMode.HEX -> {
+                        val bytes by produceState<Load<Pair<ByteArray, Boolean>>>(Load.Loading, uri) {
+                            value = try {
+                                Load.Ready(Docs.readLimited(context, uri, MAX_HEX_BYTES))
+                            } catch (e: Throwable) {
+                                Load.Failed(errorMessage(e))
+                            }
+                        }
+                        when (val b = bytes) {
+                            Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            is Load.Failed -> CenteredMessage("No se puede abrir", b.message, Modifier.padding(padding))
+                            is Load.Ready -> WithNotice(HEX_CUT_NOTICE.takeIf { b.value.second }, topOnly) {
+                                HexViewer(b.value.first, b.value.second, bottom, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    ViewMode.TEXT, ViewMode.MARKDOWN, ViewMode.TABLE, null -> {
+                        val text by produceState<Load<TextDoc>>(Load.Loading, uri, pdfAsText, formatJson, isJson) {
+                            value = try {
+                                if (pdfAsText) {
+                                    val extracted = extractPdfText(context, uri)
+                                    withContext(Dispatchers.Default) {
+                                        Load.Ready(TextDoc.build(DecodedText(extracted, "UTF-8"), Syntax.NONE, false))
+                                    }
+                                } else {
+                                    val (bytes, truncated) = Docs.readLimited(context, uri, MAX_TEXT_BYTES)
+                                    withContext(Dispatchers.Default) {
+                                        val syntax = TypeDetector.syntaxFor(state.value.name, state.value.mime)
+                                        val decoded = TextDecoder.decode(bytes, truncated)
+                                        // Un JSON cortado por el límite de tamaño no se puede sangrar con garantías
+                                        val pretty = isJson && !truncated && (formatJson ?: JsonFormat.looksMinified(decoded.text))
+                                        jsonFormatted = pretty
+                                        val shown = if (pretty) DecodedText(JsonFormat.pretty(decoded.text), decoded.charset) else decoded
+                                        Load.Ready(TextDoc.build(shown, syntax, truncated))
+                                    }
+                                }
+                            } catch (e: Throwable) {
+                                Load.Failed(errorMessage(e))
+                            }
+                        }
+                        LaunchedEffect(text) { loadedDoc = (text as? Load.Ready)?.value }
+                        when (val t = text) {
+                            Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            is Load.Failed -> CenteredMessage("No se puede abrir", t.message, Modifier.padding(padding))
+                            is Load.Ready -> when {
+                                t.value.text.isEmpty() && pdfAsText -> CenteredMessage("PDF sin texto", "Sus páginas son imágenes, así que no hay texto que extraer.", Modifier.padding(padding))
+                                t.value.text.isEmpty() -> CenteredMessage("Archivo vacío", "No contiene texto.", Modifier.padding(padding))
+                                else -> WithNotice(TEXT_CUT_NOTICE.takeIf { t.value.truncated }, topOnly) {
+                                    val fill = Modifier.weight(1f)
+                                    when {
+                                        mode == ViewMode.TABLE -> TableViewer(t.value.text, search, listState, bottom, fill)
+                                        showsRows -> TextViewer(t.value, wrap, search, listState, bottom, fill)
+                                        else -> MarkdownView(t.value.text, bottom, fill)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
+            }
         }
     }
 

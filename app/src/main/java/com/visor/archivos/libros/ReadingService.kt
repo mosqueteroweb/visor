@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -33,6 +35,9 @@ class ReadingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var foreground = false
     private var wasPlaying = false
+    private var awakeSince = 0L
+    private var coverPath: String? = null
+    private var coverBitmap: Bitmap? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -62,15 +67,17 @@ class ReadingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE -> player?.toggle()
-            ACTION_STOP -> player?.stop()
+            ACTION_STOP -> {
+                // Parar ya cierra el servicio (release): no hay que volver a primer plano
+                player?.stop()
+                stopNow()
+                return START_NOT_STICKY
+            }
         }
         // Sin lector detrás (cerrado o caído) no hay nada que controlar. Aun así hay que pasar un
-        // momento a primer plano: Android cierra la app si un servicio así arrancado no lo hace
+        // momento a primer plano si se arrancó para ello: Android cierra la app si no lo hace
         if (player == null) {
-            if (!foreground) {
-                startForeground(NOTIFICATION_ID, build(state))
-                foreground = true
-            }
+            if (!foreground && intent?.action == null) goForeground(build(state))
             stopNow()
             return START_NOT_STICKY
         }
@@ -94,22 +101,43 @@ class ReadingService : Service() {
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, now.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, now.subtitle)
+                .apply { cover(now.cover)?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
                 .build(),
         )
         val notification = build(now)
         if (!foreground) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-            foreground = true
+            goForeground(notification)
         } else {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
         }
         holdAwake(now.playing)
         if (now.playing && !wasPlaying) claimMediaButtons()
         wasPlaying = now.playing
+    }
+
+    private fun goForeground(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        foreground = true
+    }
+
+    /** Portada reducida para la tarjeta multimedia; se lee una vez por libro. */
+    private fun cover(path: String?): Bitmap? {
+        if (path == coverPath) return coverBitmap
+        coverPath = path
+        coverBitmap = path?.let { file ->
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= COVER_PX) sample *= 2
+                BitmapFactory.decodeFile(file, BitmapFactory.Options().apply { inSampleSize = sample })
+            }.getOrNull()
+        }
+        return coverBitmap
     }
 
     /**
@@ -156,6 +184,7 @@ class ReadingService : Service() {
             .setSmallIcon(R.drawable.ic_voz_auriculares)
             .setContentTitle(now.title)
             .setContentText(now.subtitle)
+            .setLargeIcon(cover(now.cover))
             .setContentIntent(open)
             .setOngoing(now.playing)
             .setShowWhen(false)
@@ -182,9 +211,15 @@ class ReadingService : Service() {
                 .also { wakeLock = it }
             // Con tope, por si algo falla: cada capítulo nuevo y cada vez que se sigue leyendo lo renuevan
             lock.acquire(MAX_AWAKE_MS)
+            awakeSince = System.currentTimeMillis()
         } else {
             wakeLock?.takeIf { it.isHeld }?.release()
         }
+    }
+
+    /** Sigue sonando: en un capítulo muy largo se renueva el tope antes de que caduque. */
+    fun renewAwake() {
+        if (state.playing && System.currentTimeMillis() - awakeSince > MAX_AWAKE_MS / 3) holdAwake(true)
     }
 
     private fun stopNow() {
@@ -212,7 +247,7 @@ class ReadingService : Service() {
     }
 
     /** Lo que muestra la notificación. */
-    data class State(val bookId: String?, val title: String, val subtitle: String, val playing: Boolean)
+    data class State(val bookId: String?, val title: String, val subtitle: String, val playing: Boolean, val cover: String? = null)
 
     companion object {
         private const val CHANNEL = "lectura"
@@ -220,6 +255,7 @@ class ReadingService : Service() {
         private const val ACTION_TOGGLE = "com.visor.archivos.lectura.ALTERNAR"
         private const val ACTION_STOP = "com.visor.archivos.lectura.PARAR"
         private const val MAX_AWAKE_MS = 30 * 60 * 1000L
+        private const val COVER_PX = 512
 
         private var instance: ReadingService? = null
 
@@ -244,6 +280,11 @@ class ReadingService : Service() {
             } else {
                 ContextCompat.startForegroundService(context, Intent(context, ReadingService::class.java))
             }
+        }
+
+        /** Empieza una frase: prueba de que se sigue leyendo. */
+        fun stillReading(reader: ReadAloud) {
+            if (player === reader) instance?.renewAwake()
         }
 
         fun release(reader: ReadAloud) {
