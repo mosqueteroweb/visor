@@ -4,6 +4,13 @@ Visor de archivos para Android. Solo muestra: no edita ni modifica nada.
 
 Aparece en «Abrir con» y en «Compartir» de cualquier app, y no pide ningún permiso: lee únicamente el archivo que se le entrega. No tiene acceso a internet ni al almacenamiento; los únicos permisos que declara (se conceden al instalar, sin preguntar) son los de seguir leyendo un libro en voz alta con la pantalla apagada.
 
+<p align="center">
+  <img src="docs/capturas/1.png" width="200" alt="Libro ePub">
+  <img src="docs/capturas/2.png" width="200" alt="Markdown">
+  <img src="docs/capturas/3.png" width="200" alt="Código con resaltado">
+  <img src="docs/capturas/4.png" width="200" alt="Hoja de cálculo">
+</p>
+
 ## Qué abre
 
 | Tipo | Detalles |
