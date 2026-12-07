@@ -945,10 +945,12 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         // Con las barras ocultas queda un indicador discreto de por dónde se va
         if (paged && !barsVisible) {
             Text(
-                "${controller.page + 1} / ${controller.pageCount} · $percent %",
+                "Página ${controller.page + 1} de ${controller.pageCount} del capítulo · $percent % del libro",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(colors.foreground).copy(alpha = 0.8f),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (insets.second + 12).dp),
+                textAlign = TextAlign.Center,
+                // Margen a los lados para no quedar bajo el botón de pausa de la voz
+                modifier = Modifier.align(Alignment.BottomCenter).padding(start = 64.dp, end = 64.dp, bottom = (insets.second + 12).dp),
             )
         }
 
