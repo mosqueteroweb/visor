@@ -20,6 +20,7 @@
 ## 📚 Estantería y lector de ePub (sin DRM)
 - 🗂️ **Estantería («Libros»):** Guarda los ePub abiertos y permite añadir carpetas (incluyendo subcarpetas), mostrando portada y progreso de lectura. Permite reanalizar carpetas y quitar libros o carpetas sin borrar los archivos originales (salvo las copias internas de archivos recibidos sin permiso duradero).
 - 📖 **Lector de ePub:** Lectura por páginas (1 o 2 páginas en pantallas anchas, navegando por toques laterales o deslizando) o en modo vertical continuo.
+- ✏️ **Notas:** Al seleccionar texto aparece «Nota» en el menú; se guarda el fragmento con un comentario opcional y queda un pequeño lápiz en el texto. Lista de notas por capítulos (ir a la nota, editar, borrar con deshacer) y **exportación a Markdown (.md)** por libro, para analizarlas después. Se conservan aunque el libro se quite de la estantería.
 - 🎨 **Personalización y seguridad:** Índice de capítulos, guardado del punto de lectura, tamaño y tipo de letra (incluye **Atkinson Hyperlegible** para baja visión), temas **claro, sepia y oscuro**, y pantalla completa. No ejecuta código incrustado ni realiza conexiones a internet.
 
 ## 🛠️ Utilidades generales

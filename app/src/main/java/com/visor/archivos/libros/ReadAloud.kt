@@ -634,7 +634,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
     }
 }
 
-private fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+internal fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
     .addPath(addPathNodes(path), fill = SolidColor(Color.Black))
     .build()
 

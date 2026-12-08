@@ -89,6 +89,7 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
     val context = LocalContext.current
     val books by Library.books.collectAsState()
     val scan by Library.scan.collectAsState()
+    val noteCounts by Notes.counts.collectAsState()
     val sorted = remember(books, ui.sort, ui.query) {
         val query = ui.query.trim()
         val shown = if (query.isEmpty()) books else books.filter { it.title.contains(query, true) || it.author?.contains(query, true) == true }
@@ -145,8 +146,11 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(sorted, key = { it.id }) { book ->
+                    val notes = noteCounts[Notes.keyFor(book)] ?: 0
                     BookCard(
                         book,
+                        notes,
+                        onExportNotes = { Notes.share(context, book, Notes.load(book)) },
                         onOpen = { ReaderActivity.start(context, book.id) },
                         onRemove = { Library.remove(book.id)?.let(onRemoved) },
                     )
@@ -267,7 +271,7 @@ private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun BookCard(book: Book, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Column(
@@ -335,8 +339,28 @@ private fun BookCard(book: Book, onOpen: () -> Unit, onRemove: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            notesLabel(notes)?.let { label ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                    Icon(NoteIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (notes > 0) {
+                DropdownMenuItem(
+                    text = { Text("Exportar notas (.md)") },
+                    onClick = {
+                        menu = false
+                        onExportNotes()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Quitar de la estantería") },
                 onClick = {
@@ -346,6 +370,12 @@ private fun BookCard(book: Book, onOpen: () -> Unit, onRemove: () -> Unit) {
             )
         }
     }
+}
+
+private fun notesLabel(notes: Int): String? = when (notes) {
+    0 -> null
+    1 -> "1 nota"
+    else -> "$notes notas"
 }
 
 private fun progressLabel(book: Book): String? = when {

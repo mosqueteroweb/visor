@@ -1,0 +1,412 @@
+package com.visor.archivos.libros
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Nota de un libro: un fragmento subrayado y, si se quiere, un comentario.
+ * - [start]/[end]: posición del fragmento en el texto del capítulo, en caracteres.
+ * - [quote]: el fragmento tal como se seleccionó; si el libro cambia, se busca por él.
+ * - [progress]: proporción del libro en la que cae, para ordenar y para la exportación.
+ */
+data class Note(
+    val id: String,
+    val chapter: Int,
+    val chapterTitle: String?,
+    val start: Int,
+    val end: Int,
+    val quote: String,
+    val comment: String,
+    val progress: Float,
+    val createdAt: Long,
+)
+
+/**
+ * Notas de los libros, un archivo por libro en `filesDir/notas`. La clave sale del título y la autoría,
+ * no del archivo: si se quita un libro de la estantería y se vuelve a añadir, sus notas siguen ahí.
+ */
+object Notes {
+    private lateinit var dir: File
+    private val lock = Any()
+
+    /** Número de notas de cada libro (por clave), para la estantería. */
+    private val _counts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val counts: StateFlow<Map<String, Int>> = _counts.asStateFlow()
+
+    @Synchronized
+    fun init(context: Context) {
+        if (::dir.isInitialized) return
+        dir = File(context.applicationContext.filesDir, "notas").apply { mkdirs() }
+        _counts.value = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().associate { f ->
+            f.nameWithoutExtension to (runCatching { JSONArray(f.readText()).length() }.getOrNull() ?: 0)
+        }.filterValues { it > 0 }
+    }
+
+    fun keyFor(book: Book): String {
+        val text = "notas|" + book.title.trim().lowercase(Locale.ROOT) + "|" + book.author.orEmpty().trim().lowercase(Locale.ROOT)
+        return MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    fun count(book: Book): Int = _counts.value[keyFor(book)] ?: 0
+
+    fun load(book: Book): List<Note> = synchronized(lock) {
+        val file = File(dir, keyFor(book) + ".json")
+        if (!file.exists()) return emptyList()
+        val array = runCatching { JSONArray(file.readText()) }.getOrNull() ?: return emptyList()
+        (0 until array.length()).mapNotNull { runCatching { noteOf(array.getJSONObject(it)) }.getOrNull() }.sortedWith(order)
+    }
+
+    fun save(book: Book, notes: List<Note>) = synchronized(lock) {
+        val key = keyFor(book)
+        val file = File(dir, "$key.json")
+        if (notes.isEmpty()) {
+            file.delete()
+        } else {
+            val temp = File(dir, "$key.json.tmp")
+            temp.writeText(JSONArray().apply { notes.forEach { put(it.toJson()) } }.toString())
+            temp.renameTo(file)
+        }
+        _counts.update { if (notes.isEmpty()) it - key else it + (key to notes.size) }
+    }
+
+    val order = compareBy<Note>({ it.chapter }, { it.start })
+
+    /** Documento Markdown con las notas, pensado para leerlo o dárselo a otra herramienta. */
+    fun markdown(book: Book, notes: List<Note>): String = buildString {
+        val date = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale.forLanguageTag("es")).format(Date())
+        append("# Notas de «").append(book.title).append("»\n\n")
+        book.author?.let { append("**Autoría:** ").append(it).append("  \n") }
+        append("**Notas:** ").append(notes.size).append("  \n")
+        append("**Exportado:** ").append(date).append(" con Visor\n")
+        var lastChapter = -1
+        notes.sortedWith(order).forEach { note ->
+            if (note.chapter != lastChapter) {
+                lastChapter = note.chapter
+                append("\n## ").append(note.chapterTitle ?: "Capítulo ${note.chapter + 1}").append("\n")
+            }
+            append("\n")
+            note.quote.trim().lines().forEach { line -> append("> ").append(line.trim()).append("\n") }
+            if (note.comment.isNotBlank()) {
+                append("\n").append(note.comment.trim()).append("\n")
+            }
+            append("\n*Hacia el ").append((note.progress * 100).roundToInt()).append(" % del libro*\n")
+        }
+    }
+
+    /** Comparte el documento como archivo .md (y también como texto, para las apps que solo aceptan texto). */
+    fun share(context: Context, book: Book, notes: List<Note>) {
+        val text = markdown(book, notes)
+        val shared = File(context.cacheDir, "compartido").apply { mkdirs() }
+        val file = File(shared, fileName(book))
+        file.writeText(text)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".archivos", file)
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("text/markdown")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TEXT, text)
+            .putExtra(Intent.EXTRA_SUBJECT, "Notas de «${book.title}»")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri(file.name, uri)
+        runCatching { context.startActivity(Intent.createChooser(intent, "Exportar notas")) }
+    }
+
+    fun fileName(book: Book): String {
+        val clean = book.title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").replace(Regex("\\s+"), " ").trim().take(80)
+        return "Notas - ${clean.ifEmpty { "libro" }}.md"
+    }
+
+    private fun Note.toJson() = JSONObject()
+        .put("id", id)
+        .put("chapter", chapter)
+        .put("chapterTitle", chapterTitle.orEmpty())
+        .put("start", start)
+        .put("end", end)
+        .put("quote", quote)
+        .put("comment", comment)
+        .put("progress", progress.toDouble())
+        .put("created", createdAt)
+
+    private fun noteOf(o: JSONObject) = Note(
+        id = o.getString("id"),
+        chapter = o.getInt("chapter"),
+        chapterTitle = o.optString("chapterTitle").ifEmpty { null },
+        start = o.getInt("start"),
+        end = o.getInt("end"),
+        quote = o.getString("quote"),
+        comment = o.optString("comment"),
+        progress = o.optDouble("progress", 0.0).toFloat(),
+        createdAt = o.optLong("created"),
+    )
+}
+
+/**
+ * Lo que necesitan las notas dentro del capítulo: leer la selección y poner una pequeña marca al
+ * final de cada fragmento anotado. Las posiciones se cuentan sobre el texto del cuerpo, igual que
+ * `Range.toString()`; las marcas no tienen texto, así que no las alteran. Como el resto, solo lo
+ * ejecuta la app.
+ */
+const val NOTES_SCRIPT = """
+(function(){
+  if (window.__n) return;
+  var b = document.body;
+  var st = document.createElement('style');
+  // El tema quita el fondo a todo («body *»): esta regla es más específica para ganarle
+  st.textContent = 'html body span.visor-nota{display:inline-block;width:.72em;height:.72em;margin:0 .1em 0 .12em;vertical-align:super;' +
+    'background-color:var(--visor-nota,#1F5FA8) !important;opacity:.8;-webkit-user-select:none;user-select:none;' +
+    '-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z%27/%3E%3C/svg%3E") center/contain no-repeat;' +
+    'mask:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z%27/%3E%3C/svg%3E") center/contain no-repeat}';
+  (document.head || document.documentElement).appendChild(st);
+  function full(){ var r = document.createRange(); r.selectNodeContents(b); return r.toString(); }
+  function offset(node, off){ var r = document.createRange(); r.setStart(b, 0); r.setEnd(node, off); return r.toString().length; }
+  // Nodo de texto y desplazamiento en él para una posición del texto del cuerpo
+  function locate(pos){
+    var w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), n, acc = 0, last = null;
+    while ((n = w.nextNode())) {
+      if (pos <= acc + n.data.length) return { n: n, o: pos - acc };
+      acc += n.data.length; last = n;
+    }
+    return last ? { n: last, o: last.data.length } : null;
+  }
+  window.__n = {
+    capture: function(){
+      var s = window.getSelection();
+      if (!s || s.rangeCount === 0 || s.isCollapsed) return '';
+      var r = s.getRangeAt(0);
+      if (!b.contains(r.commonAncestorContainer)) return '';
+      var text = s.toString().replace(/[ \t ]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+      if (!text) return '';
+      var start = offset(r.startContainer, r.startOffset), end = offset(r.endContainer, r.endOffset);
+      var total = full().length;
+      s.removeAllRanges();
+      return JSON.stringify({ text: text, start: start, end: end, total: total });
+    },
+    clear: function(){ var s = window.getSelection(); if (s) s.removeAllRanges(); },
+    // notes: [{id, start, end, quote}]; color: el de los enlaces del tema
+    apply: function(notes, color){
+      document.documentElement.style.setProperty('--visor-nota', color);
+      Array.prototype.slice.call(document.querySelectorAll('.visor-nota')).forEach(function(e){ e.remove(); });
+      var text = full(), squash = function(t){ return t.replace(/\s+/g, ''); };
+      notes.forEach(function(x){
+        var end = x.end;
+        // Si el libro ha cambiado, se busca el fragmento por su texto
+        if (squash(text.slice(x.start, x.end)) !== squash(x.quote)) {
+          var first = x.quote.split('\n')[0];
+          var k = text.indexOf(first);
+          if (k < 0) return;
+          end = k + first.length;
+        }
+        // La marca va tras la puntuación que cierra el fragmento, no entre la palabra y el punto
+        while (end < text.length && /[.,;:!?…»"”’)\]]/.test(text[end])) end++;
+        var at = locate(end);
+        if (!at) return;
+        var m = document.createElement('span');
+        m.className = 'visor-nota';
+        m.id = 'visor-nota-' + x.id;
+        m.setAttribute('aria-label', 'Nota');
+        var rest = at.n.splitText(at.o);
+        at.n.parentNode.insertBefore(m, rest);
+      });
+      return document.querySelectorAll('.visor-nota').length;
+    },
+    // Marca bajo el dedo (coordenadas CSS), con margen para que sea fácil acertar
+    hit: function(x, y){
+      var ms = document.querySelectorAll('.visor-nota'), best = '', dist = 22;
+      for (var i = 0; i < ms.length; i++) {
+        var rc = ms[i].getBoundingClientRect();
+        var dx = Math.max(rc.left - x, 0, x - rc.right), dy = Math.max(rc.top - y, 0, y - rc.bottom);
+        var d = Math.max(dx, dy);
+        if (d < dist) { dist = d; best = ms[i].id.replace('visor-nota-', ''); }
+      }
+      return best;
+    },
+    // En vertical continuo, deja la marca a la vista
+    reveal: function(id){
+      var e = document.getElementById('visor-nota-' + id);
+      if (!e) return;
+      var rc = e.getBoundingClientRect();
+      window.scrollBy(0, rc.top - window.innerHeight * 0.35);
+    }
+  };
+})();
+"""
+
+/** Icono de nota (lápiz), dibujado como los de la voz para no cargar la biblioteca completa. */
+val NoteIcon = icon(
+    "Notas",
+    "M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z",
+)
+
+/** Nota recién seleccionada o que se está editando. */
+class NoteDraft(val note: Note, val isNew: Boolean)
+
+/** Diálogo para guardar una nota nueva o cambiar el comentario de una existente. */
+@Composable
+fun NoteDialog(draft: NoteDraft, onSave: (Note) -> Unit, onDelete: (Note) -> Unit, onDismiss: () -> Unit) {
+    var comment by remember(draft) { mutableStateOf(draft.note.comment) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (draft.isNew) "Guardar nota" else "Nota") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "«${draft.note.quote}»",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    maxLines = 8,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    label = { Text("Comentario (opcional)") },
+                    minLines = 2,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(draft.note.copy(comment = comment.trim())) }) { Text("Guardar") } },
+        dismissButton = {
+            Row {
+                if (!draft.isNew) TextButton(onClick = { onDelete(draft.note) }) { Text("Borrar") }
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+            }
+        },
+    )
+}
+
+/** Lista de notas del libro, dentro de la hoja inferior del lector. */
+@Composable
+fun NotesList(
+    notes: List<Note>,
+    deleted: Note?,
+    onOpen: (Note) -> Unit,
+    onEdit: (Note) -> Unit,
+    onDelete: (Note) -> Unit,
+    onUndo: () -> Unit,
+    onExport: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 4.dp)) {
+        Text("Notas", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        if (notes.isNotEmpty()) {
+            OutlinedButton(onClick = onExport) {
+                Icon(Icons.Filled.Share, null, modifier = Modifier.padding(end = 8.dp).width(18.dp))
+                Text("Exportar .md")
+            }
+        }
+    }
+    if (deleted != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+            Text("Nota borrada", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onUndo) { Text("Deshacer") }
+        }
+    }
+    if (notes.isEmpty()) {
+        Text(
+            "Aún no hay notas en este libro. Mantén pulsado el texto, ajusta la selección y elige «Nota».",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp).navigationBarsPadding(),
+        )
+        return
+    }
+    LazyColumn(Modifier.navigationBarsPadding()) {
+        itemsIndexed(notes, key = { _, it -> it.id }) { i, note ->
+            val header = i == 0 || notes[i - 1].chapter != note.chapter
+            Column {
+                if (header) {
+                    HorizontalDivider()
+                    Text(
+                        note.chapterTitle ?: "Capítulo ${note.chapter + 1}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
+                    )
+                }
+                NoteRow(note, onOpen = { onOpen(note) }, onEdit = { onEdit(note) }, onDelete = { onDelete(note) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteRow(note: Note, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Ir a la nota", onClick = onOpen).padding(start = 24.dp, top = 8.dp, bottom = 8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("«${note.quote}»", style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (note.comment.isNotBlank()) {
+                Text(note.comment, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                "${(note.progress * 100).roundToInt()} % del libro",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Opciones de la nota") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(if (note.comment.isBlank()) "Añadir comentario" else "Editar comentario") }, onClick = {
+                    menu = false
+                    onEdit()
+                })
+                DropdownMenuItem(text = { Text("Borrar") }, onClick = {
+                    menu = false
+                    onDelete()
+                })
+            }
+        }
+    }
+}

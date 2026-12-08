@@ -87,6 +87,7 @@ object Library {
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
+        Notes.init(app)
         runCatching { load() }.onSuccess { scope.launch { runCatching { deleteOrphans() } } }
     }
 

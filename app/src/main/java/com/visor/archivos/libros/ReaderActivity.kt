@@ -8,7 +8,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.GestureDetector
+import android.view.ActionMode
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityManager
 import android.webkit.RenderProcessGoneDetail
 import android.view.MotionEvent
@@ -114,6 +118,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Lector de ePub: por páginas (una o dos por pantalla) o en vertical continuo, un capítulo cada vez. */
@@ -164,6 +169,7 @@ private const val HOST = "libro.visor"
 private const val OWN_PREFIX = "__visor/"
 private const val TWO_PAGES_MIN_DP = 600
 private const val SCROLL_IDLE_MS = 600L
+private const val NOTE_ITEM = 0x6e6f7461
 private val htmlExtensions = setOf("html", "htm", "xhtml")
 
 /** Únicos enlaces externos que un libro puede ofrecer; nada de llamadas ni enlaces a otras apps. */
@@ -243,7 +249,7 @@ enum class ReaderFont(val label: String, val css: String?) {
 
 enum class PageColumns(val label: String) { AUTO("Automático"), ONE("Una"), TWO("Dos") }
 
-private class ReaderStyle(val background: Int, val foreground: Int, val css: String)
+private class ReaderStyle(val background: Int, val foreground: Int, val link: String, val css: String)
 
 /** [top] y [bottom]: alto de las barras del sistema, en las mismas unidades que usa la página. */
 private fun readerStyle(
@@ -308,7 +314,7 @@ private fun readerStyle(
             ".visor-fin{margin:3em 0;text-align:center;font-family:sans-serif;opacity:.6}"
     }
     val css = "html{-webkit-text-size-adjust:100%}pre{white-space:pre-wrap}" + colors + fontCss + layout
-    return ReaderStyle(android.graphics.Color.parseColor(bg), android.graphics.Color.parseColor(fg), css)
+    return ReaderStyle(android.graphics.Color.parseColor(bg), android.graphics.Color.parseColor(fg), link, css)
 }
 
 private class ReaderPrefs(context: Context) {
@@ -344,6 +350,59 @@ private class ReaderPrefs(context: Context) {
 @SuppressLint("ViewConstructor")
 private class ReaderWebView(context: Context) : WebView(context) {
     var onResize: () -> Unit = {}
+
+    /** El lector ha elegido «Nota» en el menú de la selección; [finish] cierra el menú. */
+    var onNote: (finish: () -> Unit) -> Unit = {}
+
+    /** Hay texto seleccionado (menú de selección abierto): un toque lo suelta, no pasa página. */
+    var selecting = false
+        private set
+
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
+        super.startActionMode(callback?.let(::NoteActionCallback), type)
+
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
+        super.startActionMode(callback?.let(::NoteActionCallback))
+
+    /** Añade «Nota» al principio del menú que Android muestra al seleccionar texto. */
+    private inner class NoteActionCallback(private val inner: ActionMode.Callback) : ActionMode.Callback2() {
+        private fun addItem(menu: Menu) {
+            if (menu.findItem(NOTE_ITEM) == null) {
+                menu.add(Menu.NONE, NOTE_ITEM, 0, "Nota").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+        }
+
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val created = inner.onCreateActionMode(mode, menu)
+            if (created) {
+                selecting = true
+                addItem(menu)
+            }
+            return created
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val changed = inner.onPrepareActionMode(mode, menu)
+            addItem(menu)
+            return changed
+        }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (item.itemId != NOTE_ITEM) return inner.onActionItemClicked(mode, item)
+            // El menú se cierra después de leer la selección: al cerrarse, la selección se pierde
+            onNote { mode.finish() }
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            selecting = false
+            inner.onDestroyActionMode(mode)
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+            if (inner is ActionMode.Callback2) inner.onGetContentRect(mode, view, outRect) else super.onGetContentRect(mode, view, outRect)
+        }
+    }
 
     private fun maxScroll() = computeVerticalScrollRange() - computeVerticalScrollExtent()
 
@@ -416,6 +475,15 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         onUserScroll(false)
     }
     var onRendererGone: () -> Unit = {}
+
+    /** Notas del libro (todas); se marcan las del capítulo que se muestra. */
+    var notes: () -> List<Note> = { emptyList() }
+
+    /** Color de las marcas de nota: el de los enlaces del tema. */
+    @Volatile var noteColor = "#1F5FA8"
+
+    /** Nota a la que se va desde la lista: en vertical continuo se desplaza hasta ella al cargar. */
+    private var pendingNote: String? = null
     private var pending: Float? = null
     private var pendingAnchor: String? = null
     private var restoring = false
@@ -472,7 +540,66 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         }
     }
 
+    /** Programa que pone las marcas de las notas del capítulo actual. */
+    private fun notesScript(): String {
+        val list = JSONArray()
+        notes().filter { it.chapter == chapter }.forEach { n ->
+            list.put(JSONObject().put("id", n.id).put("start", n.start).put("end", n.end).put("quote", n.quote))
+        }
+        return "$NOTES_SCRIPT __n.apply($list, ${JSONObject.quote(noteColor)});"
+    }
+
+    /** Vuelve a poner las marcas tras guardar o borrar una nota, sin moverse de la página. */
+    fun refreshNotes() {
+        if (paged) {
+            web.evaluateJavascript("${notesScript()} window.__v ? __v.turn(0) : ''") { raw -> applyPages(raw?.trim('"')) }
+        } else {
+            web.evaluateJavascript(notesScript(), null)
+        }
+    }
+
+    /** Lleva a una nota guardada. */
+    fun goToNote(note: Note) {
+        onUserMove()
+        pendingNote = note.id
+        go(note.chapter, "visor-nota-${note.id}")
+    }
+
+    /** Lee el texto seleccionado; [onResult] recibe null si no había selección válida. */
+    fun captureSelection(onResult: (Note?) -> Unit) {
+        val at = chapter
+        web.evaluateJavascript("$NOTES_SCRIPT __n.capture()") { raw ->
+            val json = runCatching { JSONArray("[$raw]").getString(0) }.getOrNull()
+            val o = json?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (o == null || at != chapter) {
+                onResult(null)
+                return@evaluateJavascript
+            }
+            val start = o.getInt("start")
+            val total = o.optInt("total", 0).coerceAtLeast(1)
+            val chapterFraction = (start.toFloat() / total).coerceIn(0f, 1f)
+            onResult(
+                Note(
+                    id = java.lang.Long.toString(System.currentTimeMillis(), 36) + (0..999).random(),
+                    chapter = at,
+                    chapterTitle = chapterTitles[at],
+                    start = start,
+                    end = o.getInt("end"),
+                    quote = o.getString("text"),
+                    comment = "",
+                    progress = ((before[at] + chapterFraction * sizes[at]) / before.last()).toFloat().coerceIn(0f, 1f),
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
     fun onPageFinished() {
+        if (!paged) {
+            web.evaluateJavascript(notesScript(), null)
+            pendingNote?.let { id -> web.evaluateJavascript("window.__n && __n.reveal(${JSONObject.quote(id)})", null) }
+            pendingNote = null
+        }
         when {
             paged -> layout()
             pending == null -> {
@@ -548,7 +675,8 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         val anchor = pendingAnchor?.let { JSONObject.quote(it) } ?: "null"
         pending = null
         pendingAnchor = null
-        web.evaluateJavascript("$PAGER_SCRIPT __v.layout($target, $anchor)") { raw ->
+        pendingNote = null
+        web.evaluateJavascript("$PAGER_SCRIPT ${notesScript()} __v.layout($target, $anchor)") { raw ->
             applyPages(raw?.trim('"'))
             web.removeCallbacks(reveal)
             web.alpha = 1f
@@ -666,7 +794,14 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
 }
 
 @SuppressLint("ClickableViewAccessibility", "SetJavaScriptEnabled")
-private fun createWebView(context: Context, controller: ReaderController, textZoom: Int, background: Int, onTap: () -> Unit): ReaderWebView {
+private fun createWebView(
+    context: Context,
+    controller: ReaderController,
+    textZoom: Int,
+    background: Int,
+    onNoteTap: (String) -> Unit,
+    onTap: () -> Unit,
+): ReaderWebView {
     val web = ReaderWebView(context)
     // JavaScript solo para la paginación propia: cada capítulo se sirve con una política que bloquea
     // el código del libro, y toda petición que no sea al propio libro se rechaza.
@@ -704,12 +839,21 @@ private fun createWebView(context: Context, controller: ReaderController, textZo
                 // Un toque sobre un enlace es del enlace, no un paso de página
                 val hit = web.hitTestResult.type
                 if (hit == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) return false
+                // Con texto seleccionado, el toque solo suelta la selección
+                if (web.selecting) return false
                 val x = if (web.width > 0) e.x / web.width else 0.5f
-                when {
-                    !controller.paged -> onTap()
-                    x < 0.3f -> controller.turn(-1)
-                    x > 0.7f -> controller.turn(1)
-                    else -> onTap()
+                val density = context.resources.displayMetrics.density
+                val js = "window.__n ? __n.hit(${e.x / density}, ${e.y / density}) : ''"
+                // Primero se mira si el toque cae en la marca de una nota
+                web.evaluateJavascript(js) { raw ->
+                    val id = raw?.trim('"').orEmpty()
+                    when {
+                        id.isNotEmpty() -> onNoteTap(id)
+                        !controller.paged -> onTap()
+                        x < 0.3f -> controller.turn(-1)
+                        x > 0.7f -> controller.turn(1)
+                        else -> onTap()
+                    }
                 }
                 return false
             }
@@ -806,6 +950,10 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
     var volumeKeys by remember { mutableStateOf(prefs.volumeKeys) }
     var showHint by remember { mutableStateOf(!prefs.hintSeen) }
     var seeking by remember { mutableStateOf<Float?>(null) }
+    var notes by remember { mutableStateOf(Notes.load(book)) }
+    var noteDraft by remember { mutableStateOf<NoteDraft?>(null) }
+    var showNotes by remember { mutableStateOf(false) }
+    var deletedNote by remember { mutableStateOf<Note?>(null) }
 
     // Alto de las barras del sistema, medido una vez (luego se ocultan y valdría cero)
     val statusInset = WindowInsets.statusBars.getTop(density)
@@ -830,11 +978,34 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
 
     val controller = remember(epub) { ReaderController(context, epub, book.chapter, book.fraction) }
     fun save() = Library.savePosition(book.id, controller.chapter, controller.fraction, controller.progress)
+    fun storeNotes(list: List<Note>) {
+        notes = list.sortedWith(Notes.order)
+        Notes.save(book, notes)
+        controller.refreshNotes()
+    }
     val web = remember(controller) {
         controller.css = colors.css
         controller.paged = paged
-        createWebView(context, controller, textZoom(zoom), colors.background) { barsVisible = !barsVisible }.also {
+        createWebView(
+            context,
+            controller,
+            textZoom(zoom),
+            colors.background,
+            onNoteTap = { id -> notes.firstOrNull { it.id == id }?.let { noteDraft = NoteDraft(it, isNew = false) } },
+        ) { barsVisible = !barsVisible }.also {
             controller.web = it
+            controller.notes = { notes }
+            controller.noteColor = colors.link
+            it.onNote = { finish ->
+                controller.captureSelection { note ->
+                    finish()
+                    if (note == null) {
+                        Toast.makeText(context, "No se ha podido leer la selección.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        noteDraft = NoteDraft(note, isNew = true)
+                    }
+                }
+            }
             controller.onPositionChange = { save() }
             // Con TalkBack las barras se quedan: en ellas están los botones de pasar página
             val accessibility = context.getSystemService(AccessibilityManager::class.java)
@@ -853,6 +1024,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         val s = style()
         colors = s
         controller.css = s.css
+        controller.noteColor = s.link
         controller.paged = paged
         web.setBackgroundColor(s.background)
         controller.reload()
@@ -976,6 +1148,10 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                     if (!voice.active) {
                         IconButton(onClick = voice::start) { Icon(VoiceIcons.Headphones, "Leer en voz alta") }
                     }
+                    IconButton(onClick = {
+                        deletedNote = null
+                        showNotes = true
+                    }) { Icon(NoteIcon, "Notas") }
                     IconButton(onClick = { showToc = true }) { Icon(Icons.Filled.Menu, "Índice") }
                     TextButton(onClick = { showSettings = true }) { Text("Aa", style = MaterialTheme.typography.titleMedium) }
                 },
@@ -1133,6 +1309,47 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             },
             confirmButton = { TextButton(onClick = { showSpeed = false }) { Text("Hecho") } },
         )
+    }
+
+    noteDraft?.let { draft ->
+        NoteDialog(
+            draft,
+            onSave = { note ->
+                noteDraft = null
+                storeNotes(if (draft.isNew) notes + note else notes.map { if (it.id == note.id) note else it })
+                if (draft.isNew) Toast.makeText(context, "Nota guardada", Toast.LENGTH_SHORT).show()
+            },
+            onDelete = { note ->
+                noteDraft = null
+                deletedNote = note
+                storeNotes(notes.filterNot { it.id == note.id })
+                Toast.makeText(context, "Nota borrada", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { noteDraft = null },
+        )
+    }
+
+    if (showNotes) {
+        ModalBottomSheet(onDismissRequest = { showNotes = false }) {
+            NotesList(
+                notes,
+                deletedNote,
+                onOpen = { note ->
+                    showNotes = false
+                    controller.goToNote(note)
+                },
+                onEdit = { noteDraft = NoteDraft(it, isNew = false) },
+                onDelete = { note ->
+                    deletedNote = note
+                    storeNotes(notes.filterNot { it.id == note.id })
+                },
+                onUndo = {
+                    deletedNote?.let { storeNotes(notes + it) }
+                    deletedNote = null
+                },
+                onExport = { Notes.share(context, book, notes) },
+            )
+        }
     }
 
     if (showToc) {
