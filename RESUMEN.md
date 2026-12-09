@@ -2,6 +2,8 @@
 
 **Visor** es un visor de archivos para Android de solo lectura y software libre (GNU GPLv3).
 
+🌐 **Idiomas:** español e inglés. Sigue el idioma del móvil y se cambia con la bandera de la barra superior.
+
 ## 🔒 Privacidad y acceso
 - **Solo lectura y sin permisos:** No edita ni modifica archivos, no solicita permisos de almacenamiento y solo lee el archivo que se le entrega desde el selector, **«Abrir con»** o **«Compartir»**.
 - **Detección por contenido:** Identifica el formato analizando el contenido real del archivo (no solo su extensión), con opción en el menú para forzar la vista de texto o hexadecimal.

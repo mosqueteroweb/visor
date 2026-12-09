@@ -1,5 +1,7 @@
 package com.visor.archivos.viewers
 
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -139,7 +141,7 @@ fun TextViewer(
             if (doc.truncated) {
                 item {
                     Text(
-                        "Archivo demasiado grande: solo se muestra el principio.",
+                        stringResource(R.string.file_too_large_start),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),

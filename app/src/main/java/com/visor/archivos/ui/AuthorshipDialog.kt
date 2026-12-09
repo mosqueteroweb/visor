@@ -1,5 +1,6 @@
 package com.visor.archivos.ui
 
+import androidx.compose.ui.res.stringResource
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -61,35 +62,34 @@ fun AuthorshipDialog(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).semantics { paneTitle = "Autoría" },
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).semantics { paneTitle = context.getString(R.string.authorship) },
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Autoría", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("Cerrar") }
+                    Text(stringResource(R.string.authorship), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
                 }
                 LazyColumn(Modifier.weight(1f)) {
                     item {
                         Image(painterResource(R.drawable.ic_mosqueteroweb), contentDescription = "Mosqueteroweb", modifier = Modifier.size(48.dp))
                         Text("Visor ${BuildConfig.VERSION_NAME} · Mosqueteroweb", style = MaterialTheme.typography.titleMedium)
-                        Text("Aplicación de código libre · GNU GPLv3")
-                        TextButton(onClick = { openLink(context, REPO) }) { Text("Código fuente y contacto") }
-                        TextButton(onClick = { openLink(context, "$REPO/releases/latest") }) { Text("Actualizaciones") }
+                        Text(stringResource(R.string.free_software))
+                        TextButton(onClick = { openLink(context, REPO) }) { Text(stringResource(R.string.source_contact)) }
+                        TextButton(onClick = { openLink(context, "$REPO/releases/latest") }) { Text(stringResource(R.string.updates)) }
                         Text(
-                            "Descarga ahí el APK de la última versión e instálalo encima: se conservan la estantería, " +
-                                "el punto de lectura de cada libro y los ajustes. Solo se pierden si desinstalas la app.",
+                            stringResource(R.string.updates_detail),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(bottom = 12.dp),
                         )
-                        Text("Bibliotecas y licencias", style = MaterialTheme.typography.titleLarge)
-                        Text("Los avisos y textos completos siguientes se incluyen en la aplicación y pueden consultarse sin conexión.")
+                        Text(stringResource(R.string.libraries), style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.libraries_detail))
                     }
-                    if (loading) item { Text("Cargando licencias…") }
+                    if (loading) item { Text(stringResource(R.string.loading_licenses)) }
                     licenses.forEach { (title, sections) ->
                         item(key = title) {
                             TextButton(onClick = { expanded[title] = expanded[title] != true }, modifier = Modifier.fillMaxWidth()) {
-                                Text((if (expanded[title] == true) "Ocultar " else "Ver ") + title)
+                                Text(stringResource(if (expanded[title] == true) R.string.hide_item else R.string.show_item, title))
                             }
                         }
                         if (expanded[title] == true) {
@@ -109,6 +109,6 @@ private fun openLink(context: Context, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (e: ActivityNotFoundException) {
-        Toast.makeText(context, "No hay ningún navegador para abrir el enlace.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.no_browser), Toast.LENGTH_SHORT).show()
     }
 }

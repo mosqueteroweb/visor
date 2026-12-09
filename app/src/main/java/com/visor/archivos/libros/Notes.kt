@@ -1,5 +1,9 @@
 package com.visor.archivos.libros
 
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
+import com.visor.archivos.ui.Lang
+
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -122,48 +126,83 @@ object Notes {
 
     val order = compareBy<Note>({ it.chapter }, { it.start })
 
+    /** Textos del documento exportado, en el idioma de la app. */
+    class Labels(
+        val title: (String) -> String,
+        val author: String,
+        val count: String,
+        val exported: String,
+        val exportedWith: (String) -> String,
+        val chapter: (Int) -> String,
+        val around: (Int) -> String,
+        val datePattern: String,
+        val locale: Locale,
+        val file: (String) -> String,
+        val book: String,
+    ) {
+        companion object {
+            fun from(context: Context): Labels {
+                val c = Lang.strings(context)
+                return Labels(
+                    title = { c.getString(R.string.md_title, it) },
+                    author = c.getString(R.string.md_author),
+                    count = c.getString(R.string.md_notes),
+                    exported = c.getString(R.string.md_exported),
+                    exportedWith = { c.getString(R.string.md_with, it) },
+                    chapter = { c.getString(R.string.chapter_n, it) },
+                    around = { c.getString(R.string.md_around, it) },
+                    datePattern = c.getString(R.string.md_date_pattern),
+                    locale = c.resources.configuration.locales[0],
+                    file = { c.getString(R.string.md_file, it) },
+                    book = c.getString(R.string.md_book),
+                )
+            }
+        }
+    }
+
     /** Documento Markdown con las notas, pensado para leerlo o dárselo a otra herramienta. */
-    fun markdown(book: Book, notes: List<Note>): String = buildString {
-        val date = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale.forLanguageTag("es")).format(Date())
-        append("# Notas de «").append(book.title).append("»\n\n")
-        book.author?.let { append("**Autoría:** ").append(it).append("  \n") }
-        append("**Notas:** ").append(notes.size).append("  \n")
-        append("**Exportado:** ").append(date).append(" con Visor\n")
+    fun markdown(book: Book, notes: List<Note>, labels: Labels): String = buildString {
+        val date = SimpleDateFormat(labels.datePattern, labels.locale).format(Date())
+        append("# ").append(labels.title(book.title)).append("\n\n")
+        book.author?.let { append("**").append(labels.author).append(":** ").append(it).append("  \n") }
+        append("**").append(labels.count).append(":** ").append(notes.size).append("  \n")
+        append("**").append(labels.exported).append(":** ").append(labels.exportedWith(date)).append("\n")
         var lastChapter = -1
         notes.sortedWith(order).forEach { note ->
             if (note.chapter != lastChapter) {
                 lastChapter = note.chapter
-                append("\n## ").append(note.chapterTitle ?: "Capítulo ${note.chapter + 1}").append("\n")
+                append("\n## ").append(note.chapterTitle ?: labels.chapter(note.chapter + 1)).append("\n")
             }
             append("\n")
             note.quote.trim().lines().forEach { line -> append("> ").append(line.trim()).append("\n") }
             if (note.comment.isNotBlank()) {
                 append("\n").append(note.comment.trim()).append("\n")
             }
-            append("\n*Hacia el ").append((note.progress * 100).roundToInt()).append(" % del libro*\n")
+            append("\n*").append(labels.around((note.progress * 100).roundToInt())).append("*\n")
         }
     }
 
     /** Comparte el documento como archivo .md (y también como texto, para las apps que solo aceptan texto). */
     fun share(context: Context, book: Book, notes: List<Note>) {
-        val text = markdown(book, notes)
+        val labels = Labels.from(context)
+        val text = markdown(book, notes, labels)
         val shared = File(context.cacheDir, "compartido").apply { mkdirs() }
-        val file = File(shared, fileName(book))
+        val file = File(shared, fileName(book, labels))
         file.writeText(text)
         val uri = FileProvider.getUriForFile(context, context.packageName + ".archivos", file)
         val intent = Intent(Intent.ACTION_SEND)
             .setType("text/markdown")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_TEXT, text)
-            .putExtra(Intent.EXTRA_SUBJECT, "Notas de «${book.title}»")
+            .putExtra(Intent.EXTRA_SUBJECT, labels.title(book.title))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         intent.clipData = ClipData.newRawUri(file.name, uri)
-        runCatching { context.startActivity(Intent.createChooser(intent, "Exportar notas")) }
+        runCatching { context.startActivity(Intent.createChooser(intent, Lang.strings(context).getString(R.string.export_notes))) }
     }
 
-    fun fileName(book: Book): String {
+    fun fileName(book: Book, labels: Labels): String {
         val clean = book.title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").replace(Regex("\\s+"), " ").trim().take(80)
-        return "Notas - ${clean.ifEmpty { "libro" }}.md"
+        return labels.file(clean.ifEmpty { labels.book })
     }
 
     private fun Note.toJson() = JSONObject()
@@ -296,11 +335,11 @@ fun NoteDialog(draft: NoteDraft, onSave: (Note) -> Unit, onDelete: (Note) -> Uni
     var comment by remember(draft) { mutableStateOf(draft.note.comment) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (draft.isNew) "Guardar nota" else "Nota") },
+        title = { Text(stringResource(if (draft.isNew) R.string.save_note else R.string.note)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "«${draft.note.quote}»",
+                    stringResource(R.string.quoted, draft.note.quote),
                     style = MaterialTheme.typography.bodyMedium,
                     fontStyle = FontStyle.Italic,
                     maxLines = 8,
@@ -309,18 +348,18 @@ fun NoteDialog(draft: NoteDraft, onSave: (Note) -> Unit, onDelete: (Note) -> Uni
                 OutlinedTextField(
                     value = comment,
                     onValueChange = { comment = it },
-                    label = { Text("Comentario (opcional)") },
+                    label = { Text(stringResource(R.string.comment_optional)) },
                     minLines = 2,
                     maxLines = 8,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(draft.note.copy(comment = comment.trim())) }) { Text("Guardar") } },
+        confirmButton = { TextButton(onClick = { onSave(draft.note.copy(comment = comment.trim())) }) { Text(stringResource(R.string.save)) } },
         dismissButton = {
             Row {
-                if (!draft.isNew) TextButton(onClick = { onDelete(draft.note) }) { Text("Borrar") }
-                TextButton(onClick = onDismiss) { Text("Cancelar") }
+                if (!draft.isNew) TextButton(onClick = { onDelete(draft.note) }) { Text(stringResource(R.string.delete)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             }
         },
     )
@@ -338,23 +377,23 @@ fun NotesList(
     onExport: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 4.dp)) {
-        Text("Notas", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.notes), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         if (notes.isNotEmpty()) {
             OutlinedButton(onClick = onExport) {
                 Icon(Icons.Filled.Share, null, modifier = Modifier.padding(end = 8.dp).width(18.dp))
-                Text("Exportar .md")
+                Text(stringResource(R.string.export_md))
             }
         }
     }
     if (deleted != null) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-            Text("Nota borrada", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onUndo) { Text("Deshacer") }
+            Text(stringResource(R.string.note_deleted), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onUndo) { Text(stringResource(R.string.undo)) }
         }
     }
     if (notes.isEmpty()) {
         Text(
-            "Aún no hay notas en este libro. Mantén pulsado el texto, ajusta la selección y elige «Nota».",
+            stringResource(R.string.no_notes),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp).navigationBarsPadding(),
@@ -368,7 +407,7 @@ fun NotesList(
                 if (header) {
                     HorizontalDivider()
                     Text(
-                        note.chapterTitle ?: "Capítulo ${note.chapter + 1}",
+                        note.chapterTitle ?: stringResource(R.string.chapter_n, note.chapter + 1),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
@@ -383,26 +422,26 @@ fun NotesList(
 @Composable
 private fun NoteRow(note: Note, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Ir a la nota", onClick = onOpen).padding(start = 24.dp, top = 8.dp, bottom = 8.dp)) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.go_to_note), onClick = onOpen).padding(start = 24.dp, top = 8.dp, bottom = 8.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("«${note.quote}»", style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.quoted, note.quote), style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (note.comment.isNotBlank()) {
                 Text(note.comment, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                "${(note.progress * 100).roundToInt()} % del libro",
+                stringResource(R.string.percent_of_book, (note.progress * 100).roundToInt()),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Opciones de la nota") }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.note_options)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text(if (note.comment.isBlank()) "Añadir comentario" else "Editar comentario") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(if (note.comment.isBlank()) R.string.add_comment else R.string.edit_comment)) }, onClick = {
                     menu = false
                     onEdit()
                 })
-                DropdownMenuItem(text = { Text("Borrar") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = {
                     menu = false
                     onDelete()
                 })

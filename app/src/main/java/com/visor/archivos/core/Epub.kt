@@ -1,5 +1,8 @@
 package com.visor.archivos.core
 
+import androidx.annotation.StringRes
+import com.visor.archivos.R
+
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -10,7 +13,8 @@ import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
-class EpubException(message: String) : Exception(message)
+/** [textRes]: el texto que se enseña, en el idioma de la app. */
+class EpubException(@StringRes val textRes: Int) : Exception("epub: $textRes")
 
 /** Entrada del índice. [target] es la ruta dentro del ZIP, con su ancla si la tiene. */
 data class TocEntry(val title: String, val target: String, val depth: Int) {
@@ -32,7 +36,7 @@ class EpubMeta(val pkg: EpubPackage, val cover: ByteArray?, val drm: Boolean)
 
 object Epub {
     const val CONTAINER = "META-INF/container.xml"
-    const val DRM_MESSAGE = "Este libro tiene DRM y no se puede abrir."
+    val DRM_MESSAGE = R.string.epub_drm
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.\\-]*:")
     private val fontExtensions = setOf("ttf", "otf", "woff", "woff2", "eot")
 
@@ -195,11 +199,11 @@ class EpubFile private constructor(private val zip: ZipFile) : Closeable {
     val drm: Boolean
 
     init {
-        val container = text(Epub.CONTAINER) ?: throw EpubException("El archivo no es un ePub válido.")
-        val opfPath = Epub.rootfile(container) ?: throw EpubException("El archivo no es un ePub válido.")
-        val opf = text(opfPath) ?: throw EpubException("El archivo no es un ePub válido.")
+        val container = text(Epub.CONTAINER) ?: throw EpubException(R.string.epub_invalid)
+        val opfPath = Epub.rootfile(container) ?: throw EpubException(R.string.epub_invalid)
+        val opf = text(opfPath) ?: throw EpubException(R.string.epub_invalid)
         pkg = Epub.parsePackage(opf, opfPath)
-        if (pkg.spine.isEmpty()) throw EpubException("El libro no tiene capítulos.")
+        if (pkg.spine.isEmpty()) throw EpubException(R.string.epub_no_chapters)
         toc = pkg.tocPath?.let { path ->
             text(path)?.let { runCatching { Epub.parseToc(it, path, pkg.tocIsNav) }.getOrNull() }
         }.orEmpty()
@@ -235,7 +239,7 @@ class EpubFile private constructor(private val zip: ZipFile) : Closeable {
             val zip = try {
                 ZipFile(file)
             } catch (e: ZipException) {
-                throw EpubException("El archivo no es un ePub válido.")
+                throw EpubException(R.string.epub_invalid)
             }
             return try {
                 EpubFile(zip)
@@ -274,9 +278,9 @@ object EpubScanner {
                 if (root != null && opfs.keys.any { it.equals(root, ignoreCase = true) }) break
             }
         }
-        val root = container?.let(Epub::rootfile) ?: throw EpubException("El archivo no es un ePub válido.")
+        val root = container?.let(Epub::rootfile) ?: throw EpubException(R.string.epub_invalid)
         val opf = opfs.entries.firstOrNull { it.key.equals(root, ignoreCase = true) }?.value
-            ?: throw EpubException("El archivo no es un ePub válido.")
+            ?: throw EpubException(R.string.epub_invalid)
         val pkg = Epub.parsePackage(opf, root)
         val cover = pkg.coverPath?.let { path ->
             open().use { raw ->

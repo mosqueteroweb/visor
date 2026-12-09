@@ -2,8 +2,11 @@ package com.visor.archivos.core
 
 import java.net.URLEncoder
 
-/** Una partida dentro de un archivo PGN. [title] resume jugadores y resultado para elegirla en una lista. */
-data class PgnGame(val title: String, val detail: String, val text: String)
+/**
+ * Una partida dentro de un archivo PGN. [title] resume los jugadores para elegirla en una lista;
+ * si no constan, es null y se muestra «Partida [number]».
+ */
+data class PgnGame(val title: String?, val number: Int, val detail: String, val text: String)
 
 object Pgn {
     /** Por encima de este tamaño el enlace deja de ser fiable y se recurre al portapapeles. */
@@ -24,10 +27,10 @@ object Pgn {
             val tags = tag.findAll(chunk).associate { it.groupValues[1] to it.groupValues[2] }
             val white = tags["White"].known()
             val black = tags["Black"].known()
-            val title = if (white != null || black != null) "${white ?: "?"} – ${black ?: "?"}" else "Partida ${i + 1}"
+            val title = if (white != null || black != null) "${white ?: "?"} – ${black ?: "?"}" else null
             val detail = listOfNotNull(tags["Result"].known()?.takeUnless { it == "*" }, tags["Event"].known(), tags["Date"].known()?.takeUnless { it.startsWith("????") })
                 .joinToString(" · ")
-            PgnGame(title, detail, chunk)
+            PgnGame(title, i + 1, detail, chunk)
         }
     }
 

@@ -34,6 +34,8 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // Solo inglés y español: así los textos de las bibliotecas van en el mismo idioma que la app
+        resourceConfigurations += listOf("en", "es")
         // El APK se genera como visor-<versión>-<tipo>.apk
         setProperty("archivesBaseName", "visor-$appVersionName")
     }

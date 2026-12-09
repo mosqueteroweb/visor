@@ -1,5 +1,8 @@
 package com.visor.archivos.libros
 
+import com.visor.archivos.R
+import com.visor.archivos.ui.Lang
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -94,21 +97,26 @@ object Library {
     fun get(id: String): Book? = _books.value.firstOrNull { it.id == id }
 
     /** Mensaje para el usuario a partir de un error al añadir o abrir un libro. */
-    fun describe(e: Throwable): String = when (e) {
-        is EpubException -> e.message ?: "El libro no es válido."
-        is TooLargeException -> "El libro es demasiado grande o no queda espacio para abrirlo."
-        is SecurityException -> "No hay permiso para leer el libro. Vuelve a añadirlo."
-        is FileNotFoundException -> "El archivo ya no existe o se ha movido."
-        is OutOfMemoryError -> "El libro es demasiado grande para la memoria disponible."
-        else -> "El archivo está dañado o no es un ePub válido."
-    }
+    fun describe(e: Throwable): String = text(
+        when (e) {
+            is EpubException -> e.textRes
+            is TooLargeException -> R.string.book_too_large
+            is SecurityException -> R.string.book_no_permission
+            is FileNotFoundException -> R.string.err_not_found
+            is OutOfMemoryError -> R.string.book_out_of_memory
+            else -> R.string.book_damaged
+        },
+    )
+
+    /** Texto en el idioma de la app (la biblioteca no tiene una pantalla a mano). */
+    private fun text(id: Int, vararg args: Any): String = Lang.strings(app).getString(id, *args)
 
     /** Desde el selector de la estantería: añade y avisa del resultado. */
     fun addBook(uri: Uri) {
         scope.launch {
             try {
                 val result = addDocument(uri, null)
-                _messages.tryEmit(if (result.isNew) "Añadido «${result.book.title}»" else "«${result.book.title}» ya estaba en la estantería")
+                _messages.tryEmit(text(if (result.isNew) R.string.book_added else R.string.book_already, result.book.title))
             } catch (e: Exception) {
                 _messages.tryEmit(describe(e))
             }
@@ -306,22 +314,17 @@ object Library {
                 save()
             }
             val parts = buildList {
-                add(
-                    when (added) {
-                        0 -> "no hay libros nuevos"
-                        1 -> "1 libro nuevo"
-                        else -> "$added libros nuevos"
-                    },
-                )
-                if (drm > 0) add("$drm con DRM omitidos")
-                if (failed > 0) add("$failed no se pudieron leer")
-                if (gone.isNotEmpty()) add("${gone.size} ya no estaban")
+                val res = Lang.strings(app).resources
+                add(if (added == 0) text(R.string.scan_no_new) else res.getQuantityString(R.plurals.scan_new, added, added))
+                if (drm > 0) add(text(R.string.scan_drm, drm))
+                if (failed > 0) add(text(R.string.scan_failed, failed))
+                if (gone.isNotEmpty()) add(text(R.string.scan_gone, gone.size))
             }
-            _messages.tryEmit("«${folder.name}»: ${parts.joinToString(", ")}")
+            _messages.tryEmit(text(R.string.scan_result, folder.name, parts.joinToString(", ")))
         } catch (e: SecurityException) {
-            _messages.tryEmit("Sin permiso para leer «${folder.name}». Quítala y vuelve a añadirla.")
+            _messages.tryEmit(text(R.string.scan_no_permission, folder.name))
         } catch (e: Exception) {
-            _messages.tryEmit("No se pudo analizar «${folder.name}».")
+            _messages.tryEmit(text(R.string.scan_error, folder.name))
         } finally {
             _scan.value = null
         }
@@ -389,7 +392,7 @@ object Library {
             uri = uri,
             title = meta.pkg.title?.takeIf { it.isNotBlank() }
                 ?: name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
-                ?: "Sin título",
+                ?: text(R.string.untitled),
             author = meta.pkg.author?.takeIf { it.isNotBlank() },
             cover = saveCover(id, meta.cover),
             size = size,
@@ -448,7 +451,7 @@ object Library {
         app.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         }
-    }.getOrNull() ?: tree.lastPathSegment?.substringAfterLast(':')?.ifEmpty { null } ?: "Carpeta"
+    }.getOrNull() ?: tree.lastPathSegment?.substringAfterLast(':')?.ifEmpty { null } ?: text(R.string.folder)
 
     private fun hash(text: String): String =
         MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)

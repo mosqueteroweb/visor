@@ -45,7 +45,7 @@ object Docs {
         val mime = (runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: hintMime)
             ?.takeUnless { it == "*/*" }
         val head = open(context, uri).use { readUpTo(it, HEAD_BYTES) }
-        val finalName = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Archivo"
+        val finalName = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: context.getString(com.visor.archivos.R.string.file_fallback_name)
         var kind = TypeDetector.detect(head, finalName, mime)
         // Un DOCX/XLSX/PPTX sin extensión ni MIME fiable sigue siendo un ZIP: miramos sus cabeceras
         if (kind == FileKind.BINARY && TypeDetector.isZip(head)) {

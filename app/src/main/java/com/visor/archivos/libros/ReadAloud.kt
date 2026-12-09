@@ -1,5 +1,7 @@
 package com.visor.archivos.libros
 
+import com.visor.archivos.R
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -361,7 +363,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         preparing = false
         val engine = tts ?: return
         if (status != TextToSpeech.SUCCESS) {
-            Toast.makeText(context, "No hay ninguna voz instalada. Instala una en Ajustes › Sistema › Idiomas › Salida de texto a voz.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.no_voice_installed), Toast.LENGTH_LONG).show()
             tts = null
             engine.shutdown()
             // Quita también la notificación, que se puso al empezar
@@ -527,7 +529,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
         val engine = tts ?: return
         if (start !in sentences.indices) return nextChapterOrEnd()
         if (!requestFocus()) {
-            Toast.makeText(context, "El audio está ocupado por otra app.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.audio_busy), Toast.LENGTH_SHORT).show()
             updatePlaying(false)
             return
         }
@@ -571,7 +573,7 @@ class ReadAloud(private val context: Context, private val hooks: ReaderHooks) {
 
     private fun nextChapterOrEnd() {
         if (hooks.isLastChapter()) {
-            Toast.makeText(context, "Fin del libro", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.end_of_book), Toast.LENGTH_SHORT).show()
             stop()
             return
         }

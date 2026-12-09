@@ -1,5 +1,7 @@
 package com.visor.archivos.viewers
 
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.layout.Box
@@ -43,9 +45,9 @@ fun ImageViewer(uri: Uri, name: String, onViewAsHex: () -> Unit, modifier: Modif
     Box(modifier.fillMaxSize()) {
         if (failed) {
             CenteredMessage(
-                title = "No se puede mostrar la imagen",
-                detail = "El archivo está dañado o usa un formato que este dispositivo no decodifica.",
-                action = { TextButton(onClick = onViewAsHex) { Text("Ver en hexadecimal") } },
+                title = stringResource(R.string.cannot_show_image),
+                detail = stringResource(R.string.image_damaged),
+                action = { TextButton(onClick = onViewAsHex) { Text(stringResource(R.string.view_hex)) } },
             )
         } else {
             ZoomableAsyncImage(

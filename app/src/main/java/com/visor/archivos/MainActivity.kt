@@ -59,6 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import android.app.Activity
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box as MenuBox
+import com.visor.archivos.ui.Lang
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +87,8 @@ import com.visor.archivos.ui.sizeLabel
 import com.visor.archivos.viewers.CenteredMessage
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Lang.wrap(base))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -137,18 +147,23 @@ private fun HomeScreen() {
                                 // La lista se oculta ya, pero solo se borra de verdad si no se deshace
                                 recents = emptyList()
                                 scope.launch {
-                                    val result = snackbar.showSnackbar("Recientes vaciados", actionLabel = "Deshacer", duration = SnackbarDuration.Long)
+                                    val result = snackbar.showSnackbar(
+                                        context.getString(R.string.recents_cleared),
+                                        actionLabel = context.getString(R.string.undo),
+                                        duration = SnackbarDuration.Long,
+                                    )
                                     if (result == SnackbarResult.ActionPerformed) recents = store.list() else store.clear()
                                 }
-                            }) { Text("Vaciar") }
+                            }) { Text(stringResource(R.string.action_clear)) }
                         }
                         if (tab == 1) ShelfActions(shelf)
-                        IconButton(onClick = { showAuthorship = true }) { Icon(Icons.Filled.Info, "Autoría") }
+                        LanguageButton()
+                        IconButton(onClick = { showAuthorship = true }) { Icon(Icons.Filled.Info, stringResource(R.string.about)) }
                     },
                 )
                 PrimaryTabRow(selectedTabIndex = tab) {
-                    Tab(selected = tab == 0, onClick = { selectTab(0) }, text = { Text("Archivos") })
-                    Tab(selected = tab == 1, onClick = { selectTab(1) }, text = { Text("Libros") })
+                    Tab(selected = tab == 0, onClick = { selectTab(0) }, text = { Text(stringResource(R.string.tab_files)) })
+                    Tab(selected = tab == 1, onClick = { selectTab(1) }, text = { Text(stringResource(R.string.tab_books)) })
                 }
             }
         },
@@ -158,7 +173,7 @@ private fun HomeScreen() {
                 ExtendedFloatingActionButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
                     icon = { Icon(Icons.Filled.Add, null) },
-                    text = { Text("Abrir archivo") },
+                    text = { Text(stringResource(R.string.open_file)) },
                 )
             } else {
                 ShelfAddButton()
@@ -168,14 +183,18 @@ private fun HomeScreen() {
         if (tab == 1) {
             ShelfContent(padding, shelf) { book ->
                 scope.launch {
-                    val result = snackbar.showSnackbar("«${book.title}» quitado de la estantería", actionLabel = "Deshacer", duration = SnackbarDuration.Long)
+                    val result = snackbar.showSnackbar(
+                        context.getString(R.string.book_removed, book.title),
+                        actionLabel = context.getString(R.string.undo),
+                        duration = SnackbarDuration.Long,
+                    )
                     if (result == SnackbarResult.ActionPerformed) Library.undoRemove(book.id) else Library.confirmRemoval(book.id)
                 }
             }
         } else if (recents.isEmpty()) {
             CenteredMessage(
-                title = "Todavía no has abierto nada",
-                detail = "Pulsa «Abrir archivo», o elige Visor en «Abrir con» o «Compartir» desde otra app.\n\nTexto y código, Markdown, tablas, ofimática, imágenes y PDF.",
+                title = stringResource(R.string.home_empty_title),
+                detail = stringResource(R.string.home_empty_detail),
                 modifier = Modifier.padding(padding),
             )
         } else {
@@ -190,9 +209,9 @@ private fun HomeScreen() {
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                            Text("Recientes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.recents), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                "Solo lo abierto con «Abrir archivo»: lo que llega desde otra app no se puede volver a abrir desde aquí.",
+                                stringResource(R.string.recents_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -251,7 +270,46 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onRemove: () -> Unit) 
             )
         }
         IconButton(onClick = onRemove) {
-            Icon(Icons.Filled.Close, "Quitar de recientes", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Filled.Close, stringResource(R.string.remove_recent), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Bandera del idioma que se ve; al tocarla se elige entre el del móvil, español o inglés. */
+@Composable
+private fun LanguageButton() {
+    val context = LocalContext.current
+    val activity = context as Activity
+    val current = remember { Lang.choice(context) }
+    val shown = remember { Lang.effective(context) }
+    var open by remember { mutableStateOf(false) }
+    MenuBox {
+        TextButton(onClick = { open = true }) {
+            Text(
+                if (shown == Lang.Choice.ES) "🇪🇸" else "🇬🇧",
+                fontSize = 20.sp,
+                modifier = Modifier.semantics { contentDescription = context.getString(R.string.language) },
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(
+                Lang.Choice.AUTO to R.string.language_auto,
+                Lang.Choice.ES to R.string.language_es,
+                Lang.Choice.EN to R.string.language_en,
+            ).forEach { (choice, label) ->
+                val flag = when (choice) {
+                    Lang.Choice.ES -> "🇪🇸  "
+                    Lang.Choice.EN -> "🇬🇧  "
+                    Lang.Choice.AUTO -> "📱  "
+                }
+                DropdownMenuItem(
+                    text = { Text(flag + stringResource(label), fontWeight = if (choice == current) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = {
+                        open = false
+                        if (choice != current) Lang.choose(activity, choice)
+                    },
+                )
+            }
         }
     }
 }

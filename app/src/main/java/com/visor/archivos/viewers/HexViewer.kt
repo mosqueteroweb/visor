@@ -1,5 +1,7 @@
 package com.visor.archivos.viewers
 
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,7 +31,7 @@ private const val HEX = "0123456789ABCDEF"
 @Composable
 fun HexViewer(bytes: ByteArray, truncated: Boolean, contentPadding: PaddingValues, modifier: Modifier = Modifier) {
     if (bytes.isEmpty()) {
-        CenteredMessage("Archivo vacío", "No contiene ningún byte.", modifier)
+        CenteredMessage(stringResource(R.string.empty_file), stringResource(R.string.no_bytes), modifier)
         return
     }
     val offsetColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -81,7 +83,7 @@ fun HexViewer(bytes: ByteArray, truncated: Boolean, contentPadding: PaddingValue
                 if (truncated) {
                     item {
                         Text(
-                            "Archivo demasiado grande: solo se muestra el principio.",
+                            stringResource(R.string.file_too_large_start),
                             style = MaterialTheme.typography.bodySmall,
                             color = offsetColor,
                             modifier = Modifier.padding(16.dp),

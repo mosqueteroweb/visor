@@ -1,5 +1,8 @@
 package com.visor.archivos.viewers
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import com.visor.archivos.R
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,7 +94,7 @@ fun SpreadsheetViewer(
     modifier: Modifier = Modifier,
 ) {
     if (sheets.isEmpty()) {
-        CenteredMessage("Hoja vacía", "El archivo no contiene hojas.", modifier)
+        CenteredMessage(stringResource(R.string.empty_sheet), stringResource(R.string.no_sheets), modifier)
         return
     }
     val index = selectedSheet.coerceIn(0, sheets.lastIndex)
@@ -126,7 +129,7 @@ fun TableViewer(
     modifier: Modifier = Modifier,
 ) {
     if (t.columns == 0) {
-        CenteredMessage("Tabla vacía", "La hoja no contiene filas.", modifier)
+        CenteredMessage(stringResource(R.string.empty_table), stringResource(R.string.no_rows), modifier)
         return
     }
 
@@ -143,7 +146,8 @@ fun TableViewer(
         }
     }
     val gutter = (t.rows.size.toString().length * 9 + 20).dp * scale
-    val showCell: (Int, String) -> Unit = { col, value -> openCell = (t.header.getOrNull(col)?.ifBlank { null } ?: "Columna ${col + 1}") to value }
+    val context = LocalContext.current
+    val showCell: (Int, String) -> Unit = { col, value -> openCell = (t.header.getOrNull(col)?.ifBlank { null } ?: context.getString(R.string.column_n, col + 1)) to value }
 
     LaunchedEffect(t, search.query) {
         if (search.query.isEmpty()) {
@@ -176,7 +180,7 @@ fun TableViewer(
             onDismissRequest = { openCell = null },
             title = { Text(title) },
             text = { SelectionContainer { Text(value, modifier = Modifier.verticalScroll(rememberScrollState())) } },
-            confirmButton = { TextButton(onClick = { openCell = null }) { Text("Cerrar") } },
+            confirmButton = { TextButton(onClick = { openCell = null }) { Text(stringResource(R.string.close)) } },
         )
     }
 
@@ -245,7 +249,7 @@ private fun TableRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .width(width)
-                    .then(if (isCut(value)) Modifier.clickable(onClickLabel = "Ver celda completa") { onOpen(col, value) } else Modifier)
+                    .then(if (isCut(value)) Modifier.clickable(onClickLabel = stringResource(R.string.view_full_cell)) { onOpen(col, value) } else Modifier)
                     .padding(horizontal = 8.dp, vertical = 8.dp),
             )
         }

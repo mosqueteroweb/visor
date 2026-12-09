@@ -92,7 +92,7 @@ class PgnTest {
         assertEquals("1-0 · Torneo", games[0].detail)
         assertEquals("? – Eva", games[1].title)
         assertTrue(games[1].text.startsWith("[Event \"?\"]") && games[1].text.endsWith("1. d4 *"))
-        assertEquals(listOf("Partida 1"), Pgn.games("1. e4 e5 2. Nf3").map { it.title })
+        assertEquals(listOf<Pair<String?, Int>>(null to 1), Pgn.games("1. e4 e5 2. Nf3").map { it.title to it.number })
     }
 
     @Test fun `enlace de analisis y sintaxis`() {

@@ -1,5 +1,8 @@
 package com.visor.archivos.viewers
 
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
+import com.visor.archivos.ui.Lang
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -103,13 +106,14 @@ private class PdfHit(val page: Int, val rects: List<RectF>)
 /** Texto de todas las páginas, para verlo o copiarlo. Vacío si el PDF es solo imagen. */
 suspend fun extractPdfText(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
     val doc = PdfDoc.open(context, uri)
+    val strings = Lang.strings(context)
     try {
         buildString {
             for (page in 0 until doc.pageCount) {
                 val text = doc.text(page).trim()
                 if (text.isEmpty()) continue
                 if (isNotEmpty()) append("\n\n")
-                if (doc.pageCount > 1) append("— Página ${page + 1} —\n\n")
+                if (doc.pageCount > 1) append(strings.getString(R.string.pdf_page_marker, page + 1)).append("\n\n")
                 append(text)
             }
         }
@@ -250,10 +254,10 @@ fun PdfViewer(
     when (val s = state) {
         PdfState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         is PdfState.Failed -> CenteredMessage(
-            title = if (s.protectedByPassword) "PDF protegido con contraseña" else "No se puede abrir el PDF",
-            detail = if (s.protectedByPassword) "Este visor no abre documentos cifrados." else "El archivo está dañado o incompleto.",
+            title = stringResource(if (s.protectedByPassword) R.string.pdf_password else R.string.cannot_open_pdf),
+            detail = stringResource(if (s.protectedByPassword) R.string.pdf_encrypted else R.string.pdf_damaged),
             modifier = modifier,
-            action = { TextButton(onClick = onViewAsHex) { Text("Ver en hexadecimal") } },
+            action = { TextButton(onClick = onViewAsHex) { Text(stringResource(R.string.view_hex)) } },
         )
         is PdfState.Ready -> {
             DisposableEffect(s.doc) { onDispose { s.doc.close() } }
@@ -412,7 +416,7 @@ private fun PdfPage(
         bitmap?.let {
             Image(
                 bitmap = it.asImageBitmap(),
-                contentDescription = "Página ${index + 1}",
+                contentDescription = stringResource(R.string.page_n, index + 1),
                 contentScale = ContentScale.FillBounds,
                 colorFilter = if (darkMode) DarkPdfColorFilter else null,
                 modifier = Modifier.fillMaxSize(),

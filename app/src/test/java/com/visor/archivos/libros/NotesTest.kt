@@ -11,6 +11,13 @@ class NotesTest {
     private fun note(id: String, chapter: Int, start: Int, quote: String, comment: String = "", chapterTitle: String? = null) =
         Note(id, chapter, chapterTitle, start, start + quote.length, quote, comment, 0.5f, 0)
 
+    private val es = Notes.Labels(
+        title = { "Notas de «$it»" }, author = "Autoría", count = "Notas", exported = "Exportado",
+        exportedWith = { "$it con Visor" }, chapter = { "Capítulo $it" }, around = { "Hacia el $it % del libro" },
+        datePattern = "d 'de' MMMM 'de' yyyy", locale = java.util.Locale.forLanguageTag("es"),
+        file = { "Notas - $it.md" }, book = "libro",
+    )
+
     @Test fun `la exportacion agrupa por capitulo y en orden`() {
         val md = Notes.markdown(
             book,
@@ -18,6 +25,7 @@ class NotesTest {
                 note("b", 1, 10, "segunda", chapterTitle = "Dos"),
                 note("a", 0, 50, "primera\nen dos líneas", "Mi comentario", "Uno"),
             ),
+            es,
         )
         assertTrue(md.startsWith("# Notas de «El faro»\n"))
         assertTrue("**Autoría:** Ana Ruiz" in md)
@@ -34,6 +42,6 @@ class NotesTest {
     }
 
     @Test fun `el nombre del archivo es seguro`() {
-        assertEquals("Notas - a b c.md", Notes.fileName(book.copy(title = "a/b:c")))
+        assertEquals("Notas - a b c.md", Notes.fileName(book.copy(title = "a/b:c"), es))
     }
 }

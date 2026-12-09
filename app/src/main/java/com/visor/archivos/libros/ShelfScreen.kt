@@ -57,11 +57,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
 import com.visor.archivos.viewers.CenteredMessage
 import java.io.File
 import kotlin.math.roundToInt
 
-enum class ShelfSort(val label: String) { RECENT("Últimos leídos"), TITLE("Título"), AUTHOR("Autor") }
+enum class ShelfSort(val label: Int) { RECENT(R.string.sort_recent), TITLE(R.string.sort_title), AUTHOR(R.string.sort_author) }
 
 /** Búsqueda y orden de la estantería, compartidos entre la barra superior y la lista. */
 @Stable
@@ -107,16 +110,16 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
             OutlinedTextField(
                 value = ui.query,
                 onValueChange = { ui.query = it },
-                placeholder = { Text("Título o autor") },
+                placeholder = { Text(stringResource(R.string.shelf_search_hint)) },
                 singleLine = true,
-                trailingIcon = { IconButton(onClick = ui::closeSearch) { Icon(Icons.Filled.Close, "Cerrar búsqueda") } },
+                trailingIcon = { IconButton(onClick = ui::closeSearch) { Icon(Icons.Filled.Close, stringResource(R.string.close_search)) } },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).focusRequester(focus),
             )
         }
         scan?.let { s ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(
-                    if (s.total > 0) "Analizando «${s.folder}»: ${s.done} de ${s.total}" else "Buscando libros en «${s.folder}»…",
+                    if (s.total > 0) stringResource(R.string.scan_progress, s.folder, s.done, s.total) else stringResource(R.string.scan_searching, s.folder),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -128,13 +131,12 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
             }
         }
         if (sorted.isEmpty() && books.isNotEmpty()) {
-            CenteredMessage("Ningún libro coincide", "Prueba con otra parte del título o del autor.")
+            CenteredMessage(stringResource(R.string.shelf_no_match), stringResource(R.string.shelf_no_match_detail))
         } else if (sorted.isEmpty()) {
             if (scan == null) {
                 CenteredMessage(
-                    title = "La estantería está vacía",
-                    detail = "Pulsa «Añadir» para elegir un libro o una carpeta con libros ePub. " +
-                        "Los ePub que abras desde otras apps también aparecerán aquí.\n\nLos libros con DRM no se pueden abrir.",
+                    title = stringResource(R.string.shelf_empty),
+                    detail = stringResource(R.string.shelf_empty_detail),
                 )
             }
         } else {
@@ -173,11 +175,11 @@ fun ShelfAddButton() {
         ExtendedFloatingActionButton(
             onClick = { menu = true },
             icon = { Icon(Icons.Filled.Add, null) },
-            text = { Text("Añadir") },
+            text = { Text(stringResource(R.string.add)) },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
-                text = { Text("Añadir libro") },
+                text = { Text(stringResource(R.string.add_book)) },
                 onClick = {
                     menu = false
                     // Algunos gestores de archivos no marcan los ePub con su tipo y saldrían en gris
@@ -185,7 +187,7 @@ fun ShelfAddButton() {
                 },
             )
             DropdownMenuItem(
-                text = { Text("Añadir carpeta") },
+                text = { Text(stringResource(R.string.add_folder)) },
                 onClick = {
                     menu = false
                     folderPicker.launch(null)
@@ -204,12 +206,12 @@ fun ShelfActions(ui: ShelfUi) {
     var showFolders by remember { mutableStateOf(false) }
     if (books.isEmpty() && folders.isEmpty()) return
 
-    IconButton(onClick = { ui.searching = true }) { Icon(Icons.Filled.Search, "Buscar libros") }
-    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
+    IconButton(onClick = { ui.searching = true }) { Icon(Icons.Filled.Search, stringResource(R.string.search_books)) }
+    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more_options)) }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
         ShelfSort.entries.forEach { option ->
             DropdownMenuItem(
-                text = { Text((if (ui.sort == option) "✓ " else "     ") + "Ordenar por " + option.label.lowercase()) },
+                text = { Text((if (ui.sort == option) "✓ " else "     ") + stringResource(R.string.sort_by, stringResource(option.label))) },
                 onClick = {
                     menu = false
                     ui.sortBy(option)
@@ -218,14 +220,14 @@ fun ShelfActions(ui: ShelfUi) {
         }
         if (folders.isNotEmpty()) HorizontalDivider()
         if (folders.isNotEmpty()) DropdownMenuItem(
-            text = { Text("Volver a analizar carpetas") },
+            text = { Text(stringResource(R.string.rescan_folders)) },
             onClick = {
                 menu = false
                 Library.rescanAll()
             },
         )
         if (folders.isNotEmpty()) DropdownMenuItem(
-            text = { Text("Carpetas…") },
+            text = { Text(stringResource(R.string.folders_menu)) },
             onClick = {
                 menu = false
                 showFolders = true
@@ -241,11 +243,11 @@ private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
     LaunchedEffect(folders.isEmpty()) { if (folders.isEmpty()) onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Carpetas") },
+        title = { Text(stringResource(R.string.folders)) },
         text = {
             Column {
                 Text(
-                    "Al quitar una carpeta salen sus libros de la estantería. Los archivos no se borran.",
+                    stringResource(R.string.folders_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp),
@@ -256,17 +258,17 @@ private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(folder.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                if (count == 1) "1 libro" else "$count libros",
+                                pluralStringResource(R.plurals.books_count, count, count),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        IconButton(onClick = { Library.removeFolder(folder.uri) }) { Icon(Icons.Filled.Close, "Quitar ${folder.name}") }
+                        IconButton(onClick = { Library.removeFolder(folder.uri) }) { Icon(Icons.Filled.Close, stringResource(R.string.remove_item, folder.name)) }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
 }
 
@@ -277,7 +279,7 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
         Column(
             Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onLongClickLabel = "Opciones")
+                .combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onLongClickLabel = stringResource(R.string.options))
                 .padding(4.dp),
         ) {
             Box(
@@ -310,7 +312,7 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                     colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.45f), contentColor = Color.White),
                     modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp),
                 ) {
-                    Icon(Icons.Filled.MoreVert, "Opciones de ${book.title}", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.MoreVert, stringResource(R.string.options_of, book.title), modifier = Modifier.size(18.dp))
                 }
                 if (book.progress > 0f) {
                     LinearProgressIndicator(
@@ -354,7 +356,7 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (notes > 0) {
                 DropdownMenuItem(
-                    text = { Text("Exportar notas (.md)") },
+                    text = { Text(stringResource(R.string.export_notes_md)) },
                     onClick = {
                         menu = false
                         onExportNotes()
@@ -362,7 +364,7 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                 )
             }
             DropdownMenuItem(
-                text = { Text("Quitar de la estantería") },
+                text = { Text(stringResource(R.string.remove_from_shelf)) },
                 onClick = {
                     menu = false
                     onRemove()
@@ -372,14 +374,12 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
     }
 }
 
-private fun notesLabel(notes: Int): String? = when (notes) {
-    0 -> null
-    1 -> "1 nota"
-    else -> "$notes notas"
-}
+@Composable
+private fun notesLabel(notes: Int): String? = if (notes == 0) null else pluralStringResource(R.plurals.notes_count, notes, notes)
 
+@Composable
 private fun progressLabel(book: Book): String? = when {
-    book.progress >= 0.995f -> "Terminado"
-    book.openedAt > 0 -> "${(book.progress * 100).roundToInt()} %"
+    book.progress >= 0.995f -> stringResource(R.string.finished)
+    book.openedAt > 0 -> stringResource(R.string.percent, (book.progress * 100).roundToInt())
     else -> null
 }

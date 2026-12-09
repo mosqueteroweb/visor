@@ -1,5 +1,10 @@
 package com.visor.archivos.libros
 
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.R
+import com.visor.archivos.ui.Lang
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -144,6 +149,8 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Lang.wrap(base))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -238,16 +245,17 @@ private const val PAGER_SCRIPT = """
 
 private fun pathUrl(path: String) = "https://$HOST/" + path.split('/').joinToString("/") { Uri.encode(it) }
 
-enum class ReaderTheme(val label: String) { SYSTEM("Sistema"), LIGHT("Claro"), SEPIA("Sepia"), DARK("Oscuro") }
+enum class ReaderTheme(val label: Int) { SYSTEM(R.string.theme_system), LIGHT(R.string.theme_light), SEPIA(R.string.theme_sepia), DARK(R.string.theme_dark) }
 
-enum class ReaderFont(val label: String, val css: String?) {
-    SANS("Sans", "sans-serif"),
-    SERIF("Serif", "serif"),
-    ATKINSON("Atkinson", "'Atkinson Hyperlegible',sans-serif"),
-    BOOK("La del libro", null),
+/** [display]: nombre propio de la letra; sin él, se usa el texto [label] traducido. */
+enum class ReaderFont(val display: String?, val label: Int, val css: String?) {
+    SANS("Sans", 0, "sans-serif"),
+    SERIF("Serif", 0, "serif"),
+    ATKINSON("Atkinson", 0, "'Atkinson Hyperlegible',sans-serif"),
+    BOOK(null, R.string.font_book, null),
 }
 
-enum class PageColumns(val label: String) { AUTO("Automático"), ONE("Una"), TWO("Dos") }
+enum class PageColumns(val label: Int) { AUTO(R.string.columns_auto), ONE(R.string.columns_one), TWO(R.string.columns_two) }
 
 private class ReaderStyle(val background: Int, val foreground: Int, val link: String, val css: String)
 
@@ -368,7 +376,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
     private inner class NoteActionCallback(private val inner: ActionMode.Callback) : ActionMode.Callback2() {
         private fun addItem(menu: Menu) {
             if (menu.findItem(NOTE_ITEM) == null) {
-                menu.add(Menu.NONE, NOTE_ITEM, 0, "Nota").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(Menu.NONE, NOTE_ITEM, 0, context.getString(R.string.note)).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
         }
 
@@ -721,7 +729,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
             if (ext in htmlExtensions || path in spineSet) {
                 // Un capítulo desmesurado (bomba de compresión) no se carga: agotaría la memoria
                 val source = epub.text(path)
-                    ?: "<html><head></head><body><p>Este capítulo es demasiado grande para mostrarlo.</p></body></html>"
+                    ?: "<html><head></head><body><p>${TextUtils.htmlEncode(context.getString(R.string.chapter_too_large))}</p></body></html>"
                 val html = decorate(path, source)
                 // La app necesita JavaScript para paginar, pero el del libro no se ejecuta nunca
                 val headers = mapOf("Content-Security-Policy" to "script-src 'none'; object-src 'none'; frame-src 'none'")
@@ -770,10 +778,10 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
             // Marca del final del texto: con ella se cuentan las páginas
             paged -> "<span id=\"visor-fin\"></span>"
             index < spine.lastIndex -> {
-                val next = chapterTitles[index + 1]?.takeIf { it != chapterTitles[index] } ?: "Siguiente capítulo"
+                val next = chapterTitles[index + 1]?.takeIf { it != chapterTitles[index] } ?: context.getString(R.string.next_chapter)
                 "<div class=\"visor-siguiente\"><a href=\"${TextUtils.htmlEncode(pathUrl(spine[index + 1]))}\">${TextUtils.htmlEncode(next)} →</a></div>"
             }
-            else -> "<div class=\"visor-fin\">Fin</div>"
+            else -> "<div class=\"visor-fin\">${TextUtils.htmlEncode(context.getString(R.string.the_end))}</div>"
         }
         val close = bodyClose.findAll(withHead).lastOrNull()
         return if (close != null) withHead.substring(0, close.range.first) + footer + withHead.substring(close.range.first) else withHead + footer
@@ -882,7 +890,7 @@ private fun createWebView(
 private sealed interface Opening {
     data object Loading : Opening
     class Ready(val epub: EpubFile) : Opening
-    class Failed(val message: String) : Opening
+    class Failed(@StringRes val res: Int = 0, val text: String = "") : Opening
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -891,7 +899,7 @@ private fun ReaderScreen(id: String?, onBack: () -> Unit) {
     val book = remember(id) { id?.let(Library::get) }
     val opening by produceState<Opening>(Opening.Loading, book?.id) {
         if (book == null) {
-            value = Opening.Failed("El libro ya no está en la estantería.")
+            value = Opening.Failed(R.string.book_gone)
             return@produceState
         }
         value = try {
@@ -904,7 +912,7 @@ private fun ReaderScreen(id: String?, onBack: () -> Unit) {
                 Opening.Ready(epub)
             }
         } catch (e: Throwable) {
-            Opening.Failed(Library.describe(e))
+            Opening.Failed(text = Library.describe(e))
         }
     }
 
@@ -917,12 +925,12 @@ private fun ReaderScreen(id: String?, onBack: () -> Unit) {
             topBar = {
                 TopAppBar(
                     title = { Text(book?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
                 )
             },
         ) { padding ->
             if (o is Opening.Failed) {
-                CenteredMessage("No se puede abrir el libro", o.message, Modifier.padding(padding))
+                CenteredMessage(stringResource(R.string.cannot_open_book), if (o.res != 0) stringResource(o.res) else o.text, Modifier.padding(padding))
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
@@ -1000,7 +1008,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 controller.captureSelection { note ->
                     finish()
                     if (note == null) {
-                        Toast.makeText(context, "No se ha podido leer la selección.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.selection_failed), Toast.LENGTH_SHORT).show()
                     } else {
                         noteDraft = NoteDraft(note, isNew = true)
                     }
@@ -1012,7 +1020,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             controller.onTurn = { if (accessibility?.isTouchExplorationEnabled != true) barsVisible = false }
             controller.onExternalLink = { externalLink = it }
             controller.onRendererGone = {
-                Toast.makeText(context, "Este libro no se puede mostrar.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.book_cannot_show), Toast.LENGTH_LONG).show()
                 onBack()
             }
         }
@@ -1056,7 +1064,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 bookId = book.id,
                 bookTitle = book.title,
                 cover = book.cover,
-                chapterTitle = { controller.chapterTitles[controller.chapter] ?: "Capítulo ${controller.chapter + 1}" },
+                chapterTitle = { controller.chapterTitles[controller.chapter] ?: context.getString(R.string.chapter_n, controller.chapter + 1) },
                 web = { web },
                 chapter = { controller.chapter },
                 isLastChapter = { controller.chapter >= controller.spine.lastIndex },
@@ -1110,6 +1118,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
     }
 
     val percent = (controller.progress * 100).roundToInt()
+    val positionLabel = stringResource(R.string.book_position)
 
     Box(Modifier.fillMaxSize().background(Color(colors.background))) {
         AndroidView(factory = { web }, modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout))
@@ -1117,7 +1126,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         // Con las barras ocultas queda un indicador discreto de por dónde se va
         if (paged && !barsVisible) {
             Text(
-                "Página ${controller.page + 1} de ${controller.pageCount} del capítulo · $percent % del libro",
+                stringResource(R.string.page_status_hidden, controller.page + 1, controller.pageCount, percent),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(colors.foreground).copy(alpha = 0.8f),
                 textAlign = TextAlign.Center,
@@ -1129,7 +1138,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         AnimatedVisibility(barsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
                 title = {
                     Column {
                         Text(book.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -1146,13 +1155,13 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 },
                 actions = {
                     if (!voice.active) {
-                        IconButton(onClick = voice::start) { Icon(VoiceIcons.Headphones, "Leer en voz alta") }
+                        IconButton(onClick = voice::start) { Icon(VoiceIcons.Headphones, stringResource(R.string.read_aloud)) }
                     }
                     IconButton(onClick = {
                         deletedNote = null
                         showNotes = true
-                    }) { Icon(NoteIcon, "Notas") }
-                    IconButton(onClick = { showToc = true }) { Icon(Icons.Filled.Menu, "Índice") }
+                    }) { Icon(NoteIcon, stringResource(R.string.notes)) }
+                    IconButton(onClick = { showToc = true }) { Icon(Icons.Filled.Menu, stringResource(R.string.toc)) }
                     TextButton(onClick = { showSettings = true }) { Text("Aa", style = MaterialTheme.typography.titleMedium) }
                 },
             )
@@ -1170,17 +1179,17 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 ) {
                     if (paged) {
                         IconButton(onClick = { controller.turn(-1, byGesture = false) }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Página anterior")
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.prev_page))
                         }
                     }
                     Column(Modifier.weight(1f).padding(horizontal = if (paged) 4.dp else 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val target = seeking
-                        val chapterLabel = "Capítulo ${controller.chapter + 1} de ${controller.spine.size}"
+                        val chapterLabel = stringResource(R.string.chapter_of, controller.chapter + 1, controller.spine.size)
                         Text(
                             when {
-                                target != null -> "Ir al ${(target * 100).roundToInt()} % · Capítulo ${controller.chapterAt(target) + 1}"
-                                paged -> "Página ${controller.page + 1} de ${controller.pageCount} · $chapterLabel · $percent %"
-                                else -> "$chapterLabel · $percent %"
+                                target != null -> stringResource(R.string.go_to_percent, (target * 100).roundToInt(), controller.chapterAt(target) + 1)
+                                paged -> stringResource(R.string.page_status, controller.page + 1, controller.pageCount, chapterLabel, percent)
+                                else -> stringResource(R.string.chapter_status, chapterLabel, percent)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
@@ -1194,12 +1203,12 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                                 seeking?.let(controller::seek)
                                 seeking = null
                             },
-                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Posición en el libro" },
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = positionLabel },
                         )
                     }
                     if (paged) {
                         IconButton(onClick = { controller.turn(1, byGesture = false) }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Página siguiente")
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.next_page))
                         }
                     }
                 }
@@ -1220,7 +1229,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 shadowElevation = 3.dp,
             ) {
                 IconButton(onClick = voice::toggle, enabled = !voice.preparing) {
-                    if (voice.playing) Icon(VoiceIcons.Pause, "Pausar lectura") else Icon(Icons.Filled.PlayArrow, "Seguir leyendo")
+                    if (voice.playing) Icon(VoiceIcons.Pause, stringResource(R.string.pause_reading)) else Icon(Icons.Filled.PlayArrow, stringResource(R.string.resume_reading))
                 }
             }
         }
@@ -1232,18 +1241,18 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             showHint = false
             prefs.hintSeen = true
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.9f)).clickable(onClickLabel = "Entendido") { dismiss() }) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.9f)).clickable(onClickLabel = stringResource(R.string.got_it)) { dismiss() }) {
             Row(Modifier.fillMaxSize()) {
                 @Composable
                 fun zone(weight: Float, text: String) = Box(Modifier.weight(weight).fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                     Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
                 }
-                zone(0.3f, "‹\nPágina anterior")
-                zone(0.4f, "Toca el centro para ver el menú\n\nTambién puedes deslizar o usar los botones de volumen")
-                zone(0.3f, "›\nPágina siguiente")
+                zone(0.3f, stringResource(R.string.hint_prev))
+                zone(0.4f, stringResource(R.string.hint_center))
+                zone(0.3f, stringResource(R.string.hint_next))
             }
             Button(onClick = { dismiss() }, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 48.dp)) {
-                Text("Entendido")
+                Text(stringResource(R.string.got_it))
             }
         }
     }
@@ -1251,31 +1260,25 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
     externalLink?.let { link ->
         AlertDialog(
             onDismissRequest = { externalLink = null },
-            title = { Text("¿Abrir este enlace?") },
-            text = { Text("El libro enlaza a una dirección de fuera:\n\n$link") },
+            title = { Text(stringResource(R.string.open_link_q)) },
+            text = { Text(stringResource(R.string.open_link_detail, link.toString())) },
             confirmButton = {
                 TextButton(onClick = {
                     externalLink = null
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link)) }
-                }) { Text("Abrir") }
+                }) { Text(stringResource(R.string.open)) }
             },
-            dismissButton = { TextButton(onClick = { externalLink = null }) { Text("Cancelar") } },
+            dismissButton = { TextButton(onClick = { externalLink = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
     voice.missingVoice?.let { language ->
         AlertDialog(
             onDismissRequest = voice::dismissMissingVoice,
-            title = { Text("Falta la voz en $language") },
+            title = { Text(stringResource(R.string.missing_voice, language)) },
             text = {
                 Text(
-                    if (voice.googleVoiceInstalled) {
-                        "Ningún motor de voz del móvil tiene $language. En Ajustes de voz, elige «Servicios de voz de Google» " +
-                            "como motor preferido y descarga la voz en $language desde su rueda de ajustes. Después vuelve a pulsar los auriculares."
-                    } else {
-                        "Ningún motor de voz del móvil tiene $language. Instala «Servicios de voz de Google» (gratis), elígelo " +
-                            "como motor preferido en Ajustes de voz y descarga la voz en $language. Después vuelve a pulsar los auriculares."
-                    },
+                    stringResource(if (voice.googleVoiceInstalled) R.string.missing_voice_google else R.string.missing_voice_install, language),
                 )
             },
             confirmButton = {
@@ -1284,22 +1287,22 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                         TextButton(onClick = {
                             voice.changeVoice()
                             openVoiceStore(context)
-                        }) { Text("Instalar") }
+                        }) { Text(stringResource(R.string.install)) }
                     }
                     TextButton(onClick = {
                         voice.changeVoice()
                         openVoiceSettings(context)
-                    }) { Text("Ajustes de voz") }
+                    }) { Text(stringResource(R.string.voice_settings)) }
                 }
             },
-            dismissButton = { TextButton(onClick = voice::readAnyway) { Text("Leer igualmente") } },
+            dismissButton = { TextButton(onClick = voice::readAnyway) { Text(stringResource(R.string.read_anyway)) } },
         )
     }
 
     if (showSpeed) {
         AlertDialog(
             onDismissRequest = { showSpeed = false },
-            title = { Text("Velocidad de la voz") },
+            title = { Text(stringResource(R.string.voice_speed)) },
             text = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReadAloud.rates.forEach { r ->
@@ -1307,7 +1310,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showSpeed = false }) { Text("Hecho") } },
+            confirmButton = { TextButton(onClick = { showSpeed = false }) { Text(stringResource(R.string.done)) } },
         )
     }
 
@@ -1317,13 +1320,13 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             onSave = { note ->
                 noteDraft = null
                 storeNotes(if (draft.isNew) notes + note else notes.map { if (it.id == note.id) note else it })
-                if (draft.isNew) Toast.makeText(context, "Nota guardada", Toast.LENGTH_SHORT).show()
+                if (draft.isNew) Toast.makeText(context, context.getString(R.string.note_saved), Toast.LENGTH_SHORT).show()
             },
             onDelete = { note ->
                 noteDraft = null
                 deletedNote = note
                 storeNotes(notes.filterNot { it.id == note.id })
-                Toast.makeText(context, "Nota borrada", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.note_deleted), Toast.LENGTH_SHORT).show()
             },
             onDismiss = { noteDraft = null },
         )
@@ -1373,7 +1376,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 24.dp),
             ) {
-                Text("Tamaño de letra", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.text_size), style = MaterialTheme.typography.labelLarge)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                     fun setZoom(z: Int) {
                         zoom = z
@@ -1387,7 +1390,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 }
 
                 @Composable
-                fun <T> choice(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+                fun <T> choice(title: String, options: List<T>, selected: T, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
                     Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         options.forEach { option ->
@@ -1396,29 +1399,29 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                     }
                 }
 
-                choice("Tipo de letra", ReaderFont.entries, font, { it.label }) {
+                choice(stringResource(R.string.font_type), ReaderFont.entries, font, { it.display ?: stringResource(it.label) }) {
                     font = it
                     prefs.font = it
                     restyle()
                 }
-                choice("Tema", ReaderTheme.entries, theme, { it.label }) {
+                choice(stringResource(R.string.theme), ReaderTheme.entries, theme, { stringResource(it.label) }) {
                     theme = it
                     prefs.theme = it
                     restyle()
                 }
-                choice("Paso de página", listOf(true, false), paged, { if (it) "Horizontal" else "Vertical continuo" }) {
+                choice(stringResource(R.string.page_turn), listOf(true, false), paged, { stringResource(if (it) R.string.horizontal else R.string.vertical_scroll) }) {
                     paged = it
                     prefs.paged = it
                     restyle()
                 }
                 if (paged) {
-                    choice("Páginas por pantalla", PageColumns.entries, columnsPref, { it.label }) {
+                    choice(stringResource(R.string.pages_per_screen), PageColumns.entries, columnsPref, { stringResource(it.label) }) {
                         columnsPref = it
                         prefs.columns = it
                         columns = columnsFor(if (widthDp > 0) widthDp else screenWidthDp)
                         restyle()
                     }
-                    choice("Pasar página con los botones de volumen", listOf(true, false), volumeKeys, { if (it) "Sí" else "No" }) {
+                    choice(stringResource(R.string.volume_keys), listOf(true, false), volumeKeys, { stringResource(if (it) R.string.yes else R.string.no) }) {
                         volumeKeys = it
                         prefs.volumeKeys = it
                     }
@@ -1437,25 +1440,26 @@ private fun VoicePlayer(voice: ReadAloud, onSpeed: () -> Unit, modifier: Modifie
         Icon(VoiceIcons.Headphones, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp))
         Text(
             when {
-                voice.preparing -> "Preparando la voz…"
-                voice.playing -> "Leyendo en voz alta"
-                else -> "Lectura en pausa"
+                voice.preparing -> stringResource(R.string.voice_preparing)
+                voice.playing -> stringResource(R.string.voice_reading)
+                else -> stringResource(R.string.voice_paused)
             },
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onSpeed) { Text(rateLabel(voice.rate)) }
         FilledTonalIconButton(onClick = voice::toggle, enabled = !voice.preparing) {
-            if (voice.playing) Icon(VoiceIcons.Pause, "Pausar lectura") else Icon(Icons.Filled.PlayArrow, "Seguir leyendo")
+            if (voice.playing) Icon(VoiceIcons.Pause, stringResource(R.string.pause_reading)) else Icon(Icons.Filled.PlayArrow, stringResource(R.string.resume_reading))
         }
-        IconButton(onClick = voice::stop) { Icon(Icons.Filled.Close, "Dejar de leer") }
+        IconButton(onClick = voice::stop) { Icon(Icons.Filled.Close, stringResource(R.string.stop_reading)) }
     }
 }
 
 @Composable
 private fun TocList(controller: ReaderController, onSelect: (TocEntry) -> Unit) {
+    val context = LocalContext.current
     val entries = remember(controller) {
-        controller.epub.toc.ifEmpty { controller.spine.mapIndexed { i, path -> TocEntry("Capítulo ${i + 1}", path, 0) } }
+        controller.epub.toc.ifEmpty { controller.spine.mapIndexed { i, path -> TocEntry(context.getString(R.string.chapter_n, i + 1), path, 0) } }
     }
     val current = remember(entries, controller.chapter) {
         val chapters = entries.map { controller.indexOf(it.path) }
@@ -1463,7 +1467,7 @@ private fun TocList(controller: ReaderController, onSelect: (TocEntry) -> Unit) 
             ?: chapters.indexOfLast { it in 0 until controller.chapter }
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, current - 2))
-    Text("Índice", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+    Text(stringResource(R.string.toc), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
     LazyColumn(state = listState, modifier = Modifier.navigationBarsPadding()) {
         itemsIndexed(entries) { i, entry ->
             Text(

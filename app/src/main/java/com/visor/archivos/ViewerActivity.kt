@@ -123,6 +123,8 @@ import com.visor.archivos.viewers.TextViewer
 import com.visor.archivos.viewers.extractPdfText
 import com.visor.archivos.viewers.pdfTextSupported
 import java.io.File
+import androidx.compose.ui.res.stringResource
+import com.visor.archivos.ui.Lang
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,6 +134,8 @@ private const val MAX_HEX_BYTES = 8 * 1024 * 1024
 
 /** Recibe los archivos de «Abrir con» y «Compartir» y los muestra. */
 class ViewerActivity : ComponentActivity() {
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Lang.wrap(base))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -143,8 +147,8 @@ class ViewerActivity : ComponentActivity() {
                 if (uri == null) {
                     Scaffold { padding ->
                         CenteredMessage(
-                            "No hay nada que mostrar",
-                            "La app que ha compartido no ha enviado ningún archivo.",
+                            stringResource(R.string.nothing_to_show),
+                            stringResource(R.string.share_no_file),
                             Modifier.padding(padding),
                         )
                     }
@@ -184,7 +188,7 @@ class ViewerActivity : ComponentActivity() {
     /** El texto compartido sin archivo se guarda en la caché para tratarlo como cualquier otro. */
     private fun sharedTextFile(text: String): Uri {
         val dir = File(cacheDir, "compartido").apply { mkdirs() }
-        val file = File(dir, "Texto compartido.txt")
+        val file = File(dir, getString(R.string.shared_text_file))
         file.writeText(text)
         sharedText = file
         // A través del proveedor propio, para poder reenviarlo después a otras apps
@@ -200,12 +204,14 @@ private sealed interface Load<out T> {
     data class Failed(val message: String) : Load<Nothing>
 }
 
-private fun errorMessage(e: Throwable): String = when (e) {
-    is SecurityException -> "Ya no hay permiso para leer este archivo. Vuelve a abrirlo desde su app de origen."
-    is java.io.FileNotFoundException -> "El archivo ya no existe o se ha movido."
-    is OutOfMemoryError -> "El archivo es demasiado grande para la memoria disponible."
-    else -> "No se ha podido leer el archivo."
-}
+private fun errorMessage(context: Context, e: Throwable): String = context.getString(
+    when (e) {
+        is SecurityException -> R.string.err_no_permission
+        is java.io.FileNotFoundException -> R.string.err_not_found
+        is OutOfMemoryError -> R.string.err_out_of_memory
+        else -> R.string.err_read
+    },
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -218,7 +224,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
             if (doc.kind != FileKind.EPUB) withContext(Dispatchers.IO) { RecentsStore(context).remember(doc) }
             Load.Ready(doc)
         } catch (e: Exception) {
-            Load.Failed(errorMessage(e))
+            Load.Failed(errorMessage(context, e))
         }
     }
 
@@ -326,12 +332,12 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
         when {
             mode == ViewMode.PDF -> scope.launch {
                 val extracted = runCatching { extractPdfText(context, uri) }.getOrDefault("")
-                if (extracted.isBlank()) toast(context, "Este PDF no tiene texto que copiar") else copyText(context, extracted)
+                if (extracted.isBlank()) toast(context, context.getString(R.string.pdf_no_text_to_copy)) else copyText(context, extracted)
             }
             mode == ViewMode.OFFICE && officeDoc != null -> copyText(context, officeDoc.plainText)
             mode == ViewMode.OFFICE && officeSheet != null -> {
                 val tsv = Office.tableToTsv(officeSheet.table)
-                if (tsv.isBlank()) toast(context, "La hoja está vacía") else copyText(context, tsv)
+                if (tsv.isBlank()) toast(context, context.getString(R.string.sheet_empty_copy)) else copyText(context, tsv)
             }
             text != null -> copyText(context, text)
         }
@@ -348,22 +354,22 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
         Scaffold(
             topBar = {
                 if (search.open) {
-                    SearchBar(search, hint = "mín. 2 letras".takeIf { mode == ViewMode.PDF && search.query.trim().length == 1 })
+                    SearchBar(search, hint = stringResource(R.string.search_min_letters).takeIf { mode == ViewMode.PDF && search.query.trim().length == 1 })
                 } else {
                     TopAppBar(
                         navigationIcon = {
-                            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
                         },
                         title = {
                             Column {
-                                Text(doc?.name ?: "Abriendo…", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Text(doc?.name ?: stringResource(R.string.opening), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                                 if (doc != null) {
                                     Text(
                                         listOfNotNull(
-                                            loadedOffice?.format?.label ?: kindLabel(doc.kind, doc.name),
+                                            loadedOffice?.format?.let { stringResource(it.label) } ?: kindLabel(context, doc.kind, doc.name),
                                             sizeLabel(doc.size),
                                             // Avisa de que las líneas ya no son las del archivo original
-                                            "formateado".takeIf { isJson && jsonFormatted },
+                                            stringResource(R.string.formatted).takeIf { isJson && jsonFormatted },
                                         ).joinToString(" · "),
                                         maxLines = 1,
                                         style = MaterialTheme.typography.bodySmall,
@@ -380,30 +386,30 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                         sourceForSearch = true
                                     }
                                     search.open = true
-                                }) { Icon(Icons.Filled.Search, "Buscar") }
+                                }) { Icon(Icons.Filled.Search, stringResource(R.string.search)) }
                             }
                             if (doc != null) {
-                                IconButton(onClick = { openElsewhere(context, doc, Intent.ACTION_SEND, isPgn) }) { Icon(Icons.Filled.Share, "Compartir") }
-                                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
+                                IconButton(onClick = { openElsewhere(context, doc, Intent.ACTION_SEND, isPgn) }) { Icon(Icons.Filled.Share, stringResource(R.string.share)) }
+                                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more_options)) }
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     @Composable
-                                    fun entry(label: String, action: () -> Unit) =
-                                        DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; action() })
+                                    fun entry(label: Int, action: () -> Unit) =
+                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { menuOpen = false; action() })
 
                                     if (mode == ViewMode.PDF) {
-                                        entry(if (pdfDark) "Modo claro" else "Modo oscuro") {
+                                        entry(if (pdfDark) R.string.light_mode else R.string.dark_mode) {
                                             pdfDark = !pdfDark
                                             viewerPrefs.edit().putBoolean("pdfOscuro", pdfDark).apply()
                                         }
                                     }
                                     if (mode == ViewMode.MARKDOWN) {
-                                        entry(if (showSource) "Ver con formato" else "Ver código fuente") {
+                                        entry(if (showSource) R.string.view_formatted else R.string.view_source) {
                                             search.close()
                                             showSource = !showSource
                                         }
                                     }
                                     if (mode == ViewMode.OFFICE && officeDoc != null) {
-                                        entry(if (showSource) "Ver con formato" else "Ver texto plano") {
+                                        entry(if (showSource) R.string.view_formatted else R.string.view_plain) {
                                             sourceForSearch = false
                                             // La vuelta de una búsqueda anterior ya no vale
                                             returnFraction = 0f
@@ -411,23 +417,23 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                             showSource = !showSource
                                         }
                                     }
-                                    if (showsRows) entry(if (wrap) "No ajustar líneas" else "Ajustar líneas") { wrap = !wrap }
-                                    if (isJson) entry(if (jsonFormatted) "Ver JSON original" else "Formatear JSON") { formatJson = !jsonFormatted }
-                                    if (mode != ViewMode.IMAGE && mode != ViewMode.PDF) entry("Tamaño de letra…") { showTextSize = true }
-                                    if (showsRows) entry("Ir a la línea…") { showGoTo = true }
-                                    if (showsRows) entry("Copiar líneas…") { showCopyLines = true }
-                                    if (showsTable) entry("Ir a la fila…") { showGoTo = true }
-                                    if (hasText) entry("Copiar todo el texto") { copyAll() }
+                                    if (showsRows) entry(if (wrap) R.string.no_wrap else R.string.wrap) { wrap = !wrap }
+                                    if (isJson) entry(if (jsonFormatted) R.string.json_original else R.string.json_format) { formatJson = !jsonFormatted }
+                                    if (mode != ViewMode.IMAGE && mode != ViewMode.PDF) entry(R.string.text_size_menu) { showTextSize = true }
+                                    if (showsRows) entry(R.string.go_to_line_menu) { showGoTo = true }
+                                    if (showsRows) entry(R.string.copy_lines_menu) { showCopyLines = true }
+                                    if (showsTable) entry(R.string.go_to_row_menu) { showGoTo = true }
+                                    if (hasText) entry(R.string.copy_all) { copyAll() }
                                     if (hasText) HorizontalDivider()
-                                    if (forced != null) entry("Vista original") { forced = null }
+                                    if (forced != null) entry(R.string.original_view) { forced = null }
                                     if (mode != ViewMode.TEXT && natural != ViewMode.TEXT && natural != ViewMode.MARKDOWN && natural != ViewMode.OFFICE) {
-                                        entry(if (natural == ViewMode.PDF && pdfTextSupported) "Ver texto del PDF" else "Ver como texto") { forced = ViewMode.TEXT }
+                                        entry(if (natural == ViewMode.PDF && pdfTextSupported) R.string.view_pdf_text else R.string.view_as_text) { forced = ViewMode.TEXT }
                                     }
-                                    if (mode != ViewMode.HEX) entry("Ver en hexadecimal") { forced = ViewMode.HEX }
+                                    if (mode != ViewMode.HEX) entry(R.string.view_hex) { forced = ViewMode.HEX }
                                     HorizontalDivider()
-                                    entry("Información") { showInfo = true }
-                                    if (mode != ViewMode.HEX) entry("Imprimir") { print() }
-                                    entry("Abrir con otra app") { openElsewhere(context, doc, Intent.ACTION_VIEW, isPgn) }
+                                    entry(R.string.info) { showInfo = true }
+                                    if (mode != ViewMode.HEX) entry(R.string.print) { print() }
+                                    entry(R.string.open_with) { openElsewhere(context, doc, Intent.ACTION_VIEW, isPgn) }
                                 }
                             }
                         },
@@ -445,7 +451,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                     if (games.size > 1) pgnChoices = site to games else analyze(context, site, games.firstOrNull()?.text ?: text)
                                 },
                                 icon = { Text(site.icon, fontSize = 22.sp) },
-                                text = { Text("Analizar en ${site.label}") },
+                                text = { Text(stringResource(R.string.analyze_on, site.label)) },
                             )
                         }
                     }
@@ -460,7 +466,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
             ScaledContent(textScale / 100f) {
             when (val state = info) {
                 Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                is Load.Failed -> CenteredMessage("No se puede abrir", state.message, Modifier.padding(padding))
+                is Load.Failed -> CenteredMessage(stringResource(R.string.cannot_open), state.message, Modifier.padding(padding))
                 is Load.Ready -> when (mode) {
                     ViewMode.IMAGE -> ImageViewer(uri, state.value.name, onViewAsHex = { forced = ViewMode.HEX }, modifier = Modifier.padding(padding))
                     ViewMode.PDF -> PdfViewer(uri, bottom, search, darkMode = pdfDark, onViewAsHex = { forced = ViewMode.HEX }, modifier = topOnly)
@@ -477,9 +483,9 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                     Load.Ready(parsed to textDoc)
                                 }
                             } catch (e: OfficeException) {
-                                Load.Failed(e.message ?: "No se ha podido leer el documento.")
+                                Load.Failed(context.getString(e.textRes))
                             } catch (e: Throwable) {
-                                Load.Failed(errorMessage(e))
+                                Load.Failed(errorMessage(context, e))
                             }
                         }
                         LaunchedEffect(officeState) {
@@ -490,18 +496,18 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                         when (val o = officeState) {
                             Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                             is Load.Failed -> CenteredMessage(
-                                title = "No se puede abrir el documento",
+                                title = stringResource(R.string.cannot_open_document),
                                 detail = o.message,
                                 modifier = Modifier.padding(padding),
-                                action = { TextButton(onClick = { forced = ViewMode.HEX }) { Text("Ver en hexadecimal") } },
+                                action = { TextButton(onClick = { forced = ViewMode.HEX }) { Text(stringResource(R.string.view_hex)) } },
                             )
                             is Load.Ready -> {
                                 val (office, plainDoc) = o.value
-                                WithNotice(OFFICE_CUT_NOTICE.takeIf { office.truncated }, topOnly) {
+                                WithNotice(stringResource(R.string.office_cut_notice).takeIf { office.truncated }, topOnly) {
                                     val fill = Modifier.weight(1f)
                                     when (office) {
                                         is OfficeDoc.Document -> when {
-                                            office.plainText.isEmpty() -> CenteredMessage("Documento vacío", "No contiene texto visible.", fill)
+                                            office.plainText.isEmpty() -> CenteredMessage(stringResource(R.string.empty_document), stringResource(R.string.no_visible_text), fill)
                                             showSource && plainDoc != null -> TextViewer(plainDoc, wrap, search, listState, bottom, fill)
                                             else -> MarkdownView(office.markdown, bottom, fill, startFraction = returnFraction)
                                         }
@@ -524,13 +530,13 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                             value = try {
                                 Load.Ready(Docs.readLimited(context, uri, MAX_HEX_BYTES))
                             } catch (e: Throwable) {
-                                Load.Failed(errorMessage(e))
+                                Load.Failed(errorMessage(context, e))
                             }
                         }
                         when (val b = bytes) {
                             Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                            is Load.Failed -> CenteredMessage("No se puede abrir", b.message, Modifier.padding(padding))
-                            is Load.Ready -> WithNotice(HEX_CUT_NOTICE.takeIf { b.value.second }, topOnly) {
+                            is Load.Failed -> CenteredMessage(stringResource(R.string.cannot_open), b.message, Modifier.padding(padding))
+                            is Load.Ready -> WithNotice(stringResource(R.string.hex_cut_notice).takeIf { b.value.second }, topOnly) {
                                 HexViewer(b.value.first, b.value.second, bottom, Modifier.weight(1f))
                             }
                         }
@@ -556,17 +562,17 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                     }
                                 }
                             } catch (e: Throwable) {
-                                Load.Failed(errorMessage(e))
+                                Load.Failed(errorMessage(context, e))
                             }
                         }
                         LaunchedEffect(text) { loadedDoc = (text as? Load.Ready)?.value }
                         when (val t = text) {
                             Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                            is Load.Failed -> CenteredMessage("No se puede abrir", t.message, Modifier.padding(padding))
+                            is Load.Failed -> CenteredMessage(stringResource(R.string.cannot_open), t.message, Modifier.padding(padding))
                             is Load.Ready -> when {
-                                t.value.text.isEmpty() && pdfAsText -> CenteredMessage("PDF sin texto", "Sus páginas son imágenes, así que no hay texto que extraer.", Modifier.padding(padding))
-                                t.value.text.isEmpty() -> CenteredMessage("Archivo vacío", "No contiene texto.", Modifier.padding(padding))
-                                else -> WithNotice(TEXT_CUT_NOTICE.takeIf { t.value.truncated }, topOnly) {
+                                t.value.text.isEmpty() && pdfAsText -> CenteredMessage(stringResource(R.string.pdf_no_text), stringResource(R.string.pdf_no_text_detail), Modifier.padding(padding))
+                                t.value.text.isEmpty() -> CenteredMessage(stringResource(R.string.empty_file), stringResource(R.string.no_text), Modifier.padding(padding))
+                                else -> WithNotice(stringResource(R.string.text_cut_notice).takeIf { t.value.truncated }, topOnly) {
                                     val fill = Modifier.weight(1f)
                                     when {
                                         mode == ViewMode.TABLE -> TableViewer(t.value.text, search, listState, bottom, fill)
@@ -586,7 +592,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     if (showTextSize) {
         AlertDialog(
             onDismissRequest = { showTextSize = false },
-            title = { Text("Tamaño de letra") },
+            title = { Text(stringResource(R.string.text_size)) },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     fun set(value: Int) {
@@ -598,7 +604,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                     OutlinedButton(onClick = { set(textScale + 10) }, enabled = textScale < 250) { Text("A+") }
                 }
             },
-            confirmButton = { TextButton(onClick = { showTextSize = false }) { Text("Cerrar") } },
+            confirmButton = { TextButton(onClick = { showTextSize = false }) { Text(stringResource(R.string.close)) } },
         )
     }
 
@@ -627,7 +633,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     if (showGoTo) {
         val table = showsTable
         GoToDialog(
-            label = if (table) "Número de fila" else "Número de línea",
+            label = stringResource(if (table) R.string.row_number else R.string.line_number),
             max = if (table) null else activeTextDoc?.lineCount,
             onDismiss = { showGoTo = false },
             onGo = { number ->
@@ -642,8 +648,8 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
     pgnChoices?.let { (site, games) ->
         AlertDialog(
             onDismissRequest = { pgnChoices = null },
-            confirmButton = { TextButton(onClick = { pgnChoices = null }) { Text("Cancelar") } },
-            title = { Text("¿Qué partida analizar?") },
+            confirmButton = { TextButton(onClick = { pgnChoices = null }) { Text(stringResource(R.string.cancel)) } },
+            title = { Text(stringResource(R.string.which_game)) },
             text = {
                 LazyColumn {
                     items(games) { game ->
@@ -656,7 +662,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                                 }
                                 .padding(vertical = 10.dp),
                         ) {
-                            Text(game.title, style = MaterialTheme.typography.bodyLarge)
+                            Text(game.title ?: stringResource(R.string.game_number, game.number), style = MaterialTheme.typography.bodyLarge)
                             if (game.detail.isNotEmpty()) {
                                 Text(game.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -691,7 +697,7 @@ private fun EpubHandoff(doc: DocInfo, onDone: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(doc.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
+                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
             )
         },
     ) { padding ->
@@ -699,14 +705,11 @@ private fun EpubHandoff(doc: DocInfo, onDone: () -> Unit) {
         if (message == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else {
-            CenteredMessage("No se puede abrir el libro", message, Modifier.padding(padding))
+            CenteredMessage(stringResource(R.string.cannot_open_book), message, Modifier.padding(padding))
         }
     }
 }
 
-private const val TEXT_CUT_NOTICE = "Archivo grande: solo se muestran los primeros 4 MB."
-private const val HEX_CUT_NOTICE = "Archivo grande: solo se muestran los primeros 8 MB."
-private const val OFFICE_CUT_NOTICE = "Documento grande: solo se muestra una parte del contenido."
 
 /** Contenido con un aviso fijo encima, a la vista desde el primer momento. */
 @Composable
@@ -731,7 +734,7 @@ private fun CopyLinesDialog(first: Int, last: Int, max: Int, onDismiss: () -> Un
     val valid = a != null && b != null && a <= b
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Copiar líneas (1–$max)") },
+        title = { Text(stringResource(R.string.copy_lines_title, max)) },
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 @Composable
@@ -743,12 +746,12 @@ private fun CopyLinesDialog(first: Int, last: Int, max: Int, onDismiss: () -> Un
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f),
                 )
-                field("Desde", from) { from = it }
-                field("Hasta", to) { to = it }
+                field(stringResource(R.string.from), from) { from = it }
+                field(stringResource(R.string.to), to) { to = it }
             }
         },
-        confirmButton = { TextButton(onClick = { if (valid) onCopy(a!!, b!!) }, enabled = valid) { Text("Copiar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { TextButton(onClick = { if (valid) onCopy(a!!, b!!) }, enabled = valid) { Text(stringResource(R.string.copy)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -760,7 +763,7 @@ private fun GoToDialog(label: String, max: Int?, onDismiss: () -> Unit, onGo: (I
     val number = value.toIntOrNull()?.takeIf { it >= 1 }?.let { if (max != null) it.coerceAtMost(max) else it }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (max != null) "$label (1–$max)" else label) },
+        title = { Text(if (max != null) stringResource(R.string.range_title, label, max) else label) },
         text = {
             OutlinedTextField(
                 value = value,
@@ -771,8 +774,8 @@ private fun GoToDialog(label: String, max: Int?, onDismiss: () -> Unit, onGo: (I
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { number?.let(onGo) }, enabled = number != null) { Text("Ir") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { TextButton(onClick = { number?.let(onGo) }, enabled = number != null) { Text(stringResource(R.string.go)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -832,12 +835,12 @@ private fun SearchBar(search: SearchState, hint: String? = null) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     TopAppBar(
-        navigationIcon = { IconButton(onClick = search::close) { Icon(Icons.Filled.Close, "Cerrar búsqueda") } },
+        navigationIcon = { IconButton(onClick = search::close) { Icon(Icons.Filled.Close, stringResource(R.string.close_search)) } },
         title = {
             TextField(
                 value = search.query,
                 onValueChange = { search.query = it },
-                placeholder = { Text("Buscar en el archivo") },
+                placeholder = { Text(stringResource(R.string.search_in_file)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { search.next() }),
@@ -859,23 +862,27 @@ private fun SearchBar(search: SearchState, hint: String? = null) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = search::previous, enabled = search.matches.isNotEmpty()) { Icon(Icons.Filled.KeyboardArrowUp, "Anterior") }
-            IconButton(onClick = search::next, enabled = search.matches.isNotEmpty()) { Icon(Icons.Filled.KeyboardArrowDown, "Siguiente") }
+            IconButton(onClick = search::previous, enabled = search.matches.isNotEmpty()) { Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.previous)) }
+            IconButton(onClick = search::next, enabled = search.matches.isNotEmpty()) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.next)) }
         },
     )
 }
 
 @Composable
 private fun InfoSheet(doc: DocInfo) {
+    val context = LocalContext.current
     val rows = listOfNotNull(
-        "Nombre" to doc.name,
-        "Tipo detectado" to kindLabel(doc.kind, doc.name),
-        doc.mime?.let { "Tipo declarado" to it },
-        sizeLabel(doc.size)?.let { "Tamaño" to if (doc.size >= 1024) "$it (${"%,d".format(doc.size)} bytes)" else it },
-        (doc.uri.authority ?: doc.uri.scheme)?.let { "Origen" to it },
+        context.getString(R.string.info_name) to doc.name,
+        context.getString(R.string.info_detected) to kindLabel(context, doc.kind, doc.name),
+        doc.mime?.let { context.getString(R.string.info_declared) to it },
+        sizeLabel(doc.size)?.let {
+            context.getString(R.string.info_size) to
+                if (doc.size >= 1024) context.getString(R.string.info_bytes, it, "%,d".format(doc.size)) else it
+        },
+        (doc.uri.authority ?: doc.uri.scheme)?.let { context.getString(R.string.info_origin) to it },
     )
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
-        Text("Información", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+        Text(stringResource(R.string.info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
         SelectionContainer {
             Column {
                 rows.forEach { (label, value) ->
@@ -898,7 +905,7 @@ private fun openElsewhere(context: Context, doc: DocInfo, action: String, pgn: B
         intent.setDataAndType(doc.uri, type)
     }
     runCatching { context.startActivity(Intent.createChooser(intent, null)) }
-        .onFailure { toast(context, "Ninguna app puede abrir este archivo") }
+        .onFailure { toast(context, context.getString(R.string.no_app_to_open)) }
 }
 
 private fun toast(context: Context, message: String) =
@@ -909,13 +916,13 @@ private const val MAX_CLIPBOARD_CHARS = 400_000
 
 private fun copyText(context: Context, text: String): Boolean {
     if (text.length > MAX_CLIPBOARD_CHARS) {
-        toast(context, "Demasiado texto para el portapapeles. Selecciona solo una parte.")
+        toast(context, context.getString(R.string.clipboard_too_much))
         return false
     }
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Visor", text))
     // Desde Android 13 el propio sistema avisa de que se ha copiado
-    if (android.os.Build.VERSION.SDK_INT < 33) toast(context, "Texto copiado")
+    if (android.os.Build.VERSION.SDK_INT < 33) toast(context, context.getString(R.string.text_copied))
     return true
 }
 
@@ -932,9 +939,9 @@ private fun analyze(context: Context, site: ChessSite, game: String) {
     } else {
         // Demasiado larga para viajar en el enlace: se lleva en el portapapeles
         if (!copyText(context, game)) return
-        toast(context, "Partida copiada: pégala en ${site.label}")
+        toast(context, context.getString(R.string.game_copied, site.label))
         site.pasteUrl
     }
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
-        .onFailure { toast(context, "No hay navegador ni app para abrir ${site.label}") }
+        .onFailure { toast(context, context.getString(R.string.no_browser_for, site.label)) }
 }

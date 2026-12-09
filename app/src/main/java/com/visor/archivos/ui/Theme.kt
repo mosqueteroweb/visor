@@ -1,5 +1,8 @@
 package com.visor.archivos.ui
 
+import android.content.Context
+import com.visor.archivos.R
+
 import android.os.Build
 import android.text.format.Formatter
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -41,24 +44,25 @@ fun tokenColor(token: Token, dark: Boolean): Color = when (token) {
     Token.KEY -> if (dark) Color(0xFF79C0FF) else Color(0xFF0550AE)
 }
 
-fun kindLabel(kind: FileKind, name: String): String {
+fun kindLabel(context: Context, kind: FileKind, name: String): String {
     val ext = name.substringAfterLast('.', "").uppercase().takeIf { it.length in 1..5 }
+    fun withExt(plain: Int, withExt: Int) = if (ext != null) context.getString(withExt, ext) else context.getString(plain)
     return when (kind) {
         FileKind.PDF -> "PDF"
-        FileKind.EPUB -> "Libro ePub"
+        FileKind.EPUB -> context.getString(R.string.kind_epub)
         FileKind.OFFICE -> when (ext) {
-            "DOCX" -> "Documento Word"
-            "XLSX" -> "Hoja Excel"
-            "PPTX" -> "Presentación PowerPoint"
-            "ODT" -> "Documento ODT"
-            "ODS" -> "Hoja ODS"
-            "ODP" -> "Presentación ODP"
-            else -> ext?.let { "Ofimática $it" } ?: "Ofimática"
+            "DOCX" -> context.getString(R.string.kind_docx)
+            "XLSX" -> context.getString(R.string.kind_xlsx)
+            "PPTX" -> context.getString(R.string.kind_pptx)
+            "ODT" -> context.getString(R.string.kind_odt)
+            "ODS" -> context.getString(R.string.kind_ods)
+            "ODP" -> context.getString(R.string.kind_odp)
+            else -> withExt(R.string.kind_office, R.string.kind_office_ext)
         }
         FileKind.MARKDOWN -> "Markdown"
-        FileKind.IMAGE -> ext?.let { "Imagen $it" } ?: "Imagen"
-        FileKind.TEXT -> ext?.let { "Texto $it" } ?: "Texto"
-        FileKind.BINARY -> ext?.let { "Binario $it" } ?: "Binario"
+        FileKind.IMAGE -> withExt(R.string.kind_image, R.string.kind_image_ext)
+        FileKind.TEXT -> withExt(R.string.kind_text, R.string.kind_text_ext)
+        FileKind.BINARY -> withExt(R.string.kind_binary, R.string.kind_binary_ext)
     }
 }
 

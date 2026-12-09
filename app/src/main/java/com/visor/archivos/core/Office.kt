@@ -1,5 +1,8 @@
 package com.visor.archivos.core
 
+import androidx.annotation.StringRes
+import com.visor.archivos.R
+
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.StringReader
@@ -14,13 +17,13 @@ import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
 
-enum class OfficeFormat(val label: String) {
-    DOCX("Documento Word"),
-    XLSX("Hoja de cálculo Excel"),
-    PPTX("Presentación PowerPoint"),
-    ODT("Documento OpenDocument"),
-    ODS("Hoja de cálculo OpenDocument"),
-    ODP("Presentación OpenDocument"),
+enum class OfficeFormat(@StringRes val label: Int) {
+    DOCX(R.string.format_docx),
+    XLSX(R.string.format_xlsx),
+    PPTX(R.string.format_pptx),
+    ODT(R.string.format_odt),
+    ODS(R.string.format_ods),
+    ODP(R.string.format_odp),
 }
 
 data class OfficeSheet(val name: String, val table: Table)
@@ -45,7 +48,8 @@ sealed class OfficeDoc {
     ) : OfficeDoc()
 }
 
-class OfficeException(message: String, val protectedByPassword: Boolean = false) : Exception(message)
+/** [textRes]: el texto que se enseña, en el idioma de la app. */
+class OfficeException(@StringRes val textRes: Int, val protectedByPassword: Boolean = false) : Exception("office: $textRes")
 
 /**
  * Lector ligero de documentos ofimáticos modernos (OOXML y OpenDocument) basado solo en ZIP + SAX.
@@ -116,12 +120,12 @@ object Office {
                 entries[path] = bytes
             }
         } catch (e: ZipException) {
-            throw OfficeException("El archivo no es un documento ofimático válido.")
+            throw OfficeException(R.string.office_invalid)
         }
 
         val manifest = entries["meta-inf/manifest.xml"]?.toString(Charsets.UTF_8)
         if (manifest != null && manifest.contains("encryption-data", ignoreCase = true)) {
-            throw OfficeException("Este documento está protegido con contraseña.", protectedByPassword = true)
+            throw OfficeException(R.string.office_password, protectedByPassword = true)
         }
 
         return when {
@@ -129,7 +133,7 @@ object Office {
             "xl/workbook.xml" in entries -> parseXlsx(entries, truncated)
             "ppt/presentation.xml" in entries -> parsePptx(entries, truncated)
             "content.xml" in entries -> parseOdf(entries, name, mime, truncated)
-            else -> throw OfficeException("No se ha encontrado contenido ofimático compatible.")
+            else -> throw OfficeException(R.string.office_unsupported)
         }
     }
 
@@ -890,7 +894,7 @@ object Office {
             OfficeFormat.ODT -> parseOdt(contentBytes, zipTruncated)
             OfficeFormat.ODS -> parseOds(contentBytes, zipTruncated)
             OfficeFormat.ODP -> parseOdp(contentBytes, zipTruncated)
-            else -> throw OfficeException("Formato OpenDocument no compatible.")
+            else -> throw OfficeException(R.string.office_od_unsupported)
         }
     }
 

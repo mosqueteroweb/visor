@@ -41,13 +41,15 @@ class ReadingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(com.visor.archivos.ui.Lang.wrap(base))
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Lectura en voz alta", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Controles mientras se lee un libro en voz alta"
+            NotificationChannel(CHANNEL, getString(R.string.channel_reading), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.channel_reading_desc)
                 setShowBadge(false)
             },
         )
@@ -93,7 +95,7 @@ class ReadingService : Service() {
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP)
                 // En Android 13 y posteriores la tarjeta multimedia solo enseña acciones de la sesión
-                .addCustomAction(PlaybackState.CustomAction.Builder(ACTION_STOP, "Dejar de leer", R.drawable.ic_voz_cerrar).build())
+                .addCustomAction(PlaybackState.CustomAction.Builder(ACTION_STOP, getString(R.string.stop_reading), R.drawable.ic_voz_cerrar).build())
                 .setState(if (now.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, p.rate)
                 .build(),
         )
@@ -191,10 +193,10 @@ class ReadingService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .addAction(
-                if (now.playing) action(R.drawable.ic_voz_pausa, "Pausar", ACTION_TOGGLE, 1)
-                else action(R.drawable.ic_voz_play, "Seguir leyendo", ACTION_TOGGLE, 1),
+                if (now.playing) action(R.drawable.ic_voz_pausa, getString(R.string.pause), ACTION_TOGGLE, 1)
+                else action(R.drawable.ic_voz_play, getString(R.string.resume_reading), ACTION_TOGGLE, 1),
             )
-            .addAction(action(R.drawable.ic_voz_cerrar, "Dejar de leer", ACTION_STOP, 2))
+            .addAction(action(R.drawable.ic_voz_cerrar, getString(R.string.stop_reading), ACTION_STOP, 2))
             .setStyle(Notification.MediaStyle().setMediaSession(session?.sessionToken).setShowActionsInCompactView(0, 1))
             .build()
     }
