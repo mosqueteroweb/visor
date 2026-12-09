@@ -1,0 +1,29 @@
+# Política de privacidad de Visor
+
+Última actualización: 9 de diciembre de 2026. Autor: Mosqueteroweb (https://github.com/mosqueteroweb).
+
+Visor no tiene cuentas, anuncios ni rastreadores, y no envía ningún dato al autor. Ni siquiera tiene permiso de acceso a internet.
+
+- **Archivos.** Visor solo lee el archivo que tú le abres desde «Abrir con», «Compartir» o su propio selector. No pide permiso para ver el almacenamiento y no modifica nunca los archivos.
+- **Libros, notas y ajustes.** La estantería, el punto de lectura, las notas de los libros y los ajustes se guardan solo en el móvil, no entran en las copias de seguridad de Android y se borran al desinstalar. Las notas solo salen del móvil si tú las exportas o compartes.
+- **Lectura en voz alta.** El texto del libro se pasa al motor de voz que tengas instalado en el móvil (por ejemplo, el de Google); a partir de ahí se aplica la política de ese motor. Los permisos de servicio en primer plano y de mantener activo el procesador solo sirven para seguir leyendo con la pantalla apagada.
+- **Ajedrez.** Los botones de chess.com y Lichess abren esa web en tu navegador con la partida; a partir de ahí se aplica la política de esa web. Solo se envía si tú pulsas el botón.
+- **Enlaces de los libros.** Los enlaces externos piden confirmación antes de abrirse en el navegador.
+
+Dudas: https://github.com/mosqueteroweb/visor/issues
+
+---
+
+# Visor privacy policy
+
+Last updated: 9 December 2026. Author: Mosqueteroweb.
+
+Visor has no accounts, ads or trackers, and sends no data to the author. It does not even have internet permission.
+
+- **Files.** Visor only reads the file you open with it through «Open with», «Share» or its own picker. It does not ask for storage permission and never modifies files.
+- **Books, notes and settings.** The bookshelf, reading position, book notes and settings are stored only on the phone, are excluded from Android backups and are removed when you uninstall. Notes only leave the phone if you export or share them.
+- **Read aloud.** The book text is passed to the text-to-speech engine installed on your phone (for example, Google's); that engine's policy applies from then on. The foreground-service and wake-lock permissions are only used to keep reading with the screen off.
+- **Chess.** The chess.com and Lichess buttons open that website in your browser with the game; that website's policy applies from then on. Nothing is sent unless you tap the button.
+- **Links in books.** External links ask for confirmation before opening in the browser.
+
+Questions: https://github.com/mosqueteroweb/visor/issues
