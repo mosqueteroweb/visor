@@ -8,6 +8,8 @@ It appears in “Open with” and “Share” in any app, and it asks for no per
 
 The app is in English and Spanish. It follows the phone's language (Spanish if the phone is in Spanish, English otherwise), and the flag button in the top bar switches between them.
 
+<p align="center"><a href="https://com-visor-archivos.en.uptodown.com/android"><img src="https://img.shields.io/badge/Uptodown-Download-2BA6E1?style=for-the-badge" alt="Uptodown"></a> <a href="https://github.com/mosqueteroweb/fdroid"><img src="https://img.shields.io/badge/F--Droid-Mosqueteroweb_repo-1976D2?style=for-the-badge&logo=fdroid&logoColor=white" alt="F-Droid"></a></p>
+
 <p align="center">
   <img src="docs/capturas/en/1.png" width="200" alt="ePub book with a note">
   <img src="docs/capturas/en/5.png" width="200" alt="Book notes">
@@ -65,7 +67,9 @@ Limits:
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/mosqueteroweb/visor/releases/latest), or add the F-Droid repository <https://mosqueteroweb.github.io/fdroid/repo>.
+- **Uptodown:** [com-visor-archivos.en.uptodown.com/android](https://com-visor-archivos.en.uptodown.com/android).
+- **F-Droid:** add the Mosqueteroweb repository, `https://mosqueteroweb.github.io/fdroid/repo` ([how](https://github.com/mosqueteroweb/fdroid)), and updates arrive on their own.
+- **APK:** download it from the [latest release](https://github.com/mosqueteroweb/visor/releases/latest).
 
 ## Build
 
