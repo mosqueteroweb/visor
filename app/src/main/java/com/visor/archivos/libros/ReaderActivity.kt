@@ -257,6 +257,8 @@ enum class ReaderFont(val display: String?, val label: Int, val css: String?) {
 
 enum class PageColumns(val label: Int) { AUTO(R.string.columns_auto), ONE(R.string.columns_one), TWO(R.string.columns_two) }
 
+private fun isDark(color: Int) = androidx.core.graphics.ColorUtils.calculateLuminance(color) < 0.5
+
 private class ReaderStyle(val background: Int, val foreground: Int, val link: String, val css: String)
 
 /** [top] y [bottom]: alto de las barras del sistema, en las mismas unidades que usa la página. */
@@ -490,6 +492,9 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
     /** Color de las marcas de nota: el de los enlaces del tema. */
     @Volatile var noteColor = "#1F5FA8"
 
+    /** Fondo oscuro: el resaltado de las notas y de la voz se atenúa para no quitar contraste. */
+    @Volatile var darkPage = false
+
     /** Nota a la que se va desde la lista: en vertical continuo se desplaza hasta ella al cargar. */
     private var pendingNote: String? = null
     private var pending: Float? = null
@@ -554,7 +559,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         notes().filter { it.chapter == chapter }.forEach { n ->
             list.put(JSONObject().put("id", n.id).put("start", n.start).put("end", n.end).put("quote", n.quote))
         }
-        return "$NOTES_SCRIPT __n.apply($list, ${JSONObject.quote(noteColor)});"
+        return "$NOTES_SCRIPT __n.apply($list, ${JSONObject.quote(noteColor)}, $darkPage);"
     }
 
     /** Vuelve a poner las marcas tras guardar o borrar una nota, sin moverse de la página. */
@@ -1004,6 +1009,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             controller.web = it
             controller.notes = { notes }
             controller.noteColor = colors.link
+            controller.darkPage = isDark(colors.background)
             it.onNote = { finish ->
                 controller.captureSelection { note ->
                     finish()
@@ -1033,6 +1039,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         colors = s
         controller.css = s.css
         controller.noteColor = s.link
+        controller.darkPage = isDark(s.background)
         controller.paged = paged
         web.setBackgroundColor(s.background)
         controller.reload()

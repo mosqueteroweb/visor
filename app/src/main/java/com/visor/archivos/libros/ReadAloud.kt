@@ -39,7 +39,8 @@ private const val SPEECH_SCRIPT = """
   if (window.__t) return;
   var b = document.body;
   var st = document.createElement('style');
-  st.textContent = '::highlight(visor-voz){background-color:rgba(255,196,0,.38)}';
+  // Azul suave: el amarillo es el de las notas. El tono lo ajusta el lector según el tema (--visor-voz)
+  st.textContent = '::highlight(visor-voz){background-color:var(--visor-voz,rgba(66,133,244,.26))}';
   (document.head || document.documentElement).appendChild(st);
   var SKIP = {SCRIPT:1, STYLE:1, NOSCRIPT:1, RT:1, RP:1, svg:1, SVG:1, TITLE:1};
   var INLINE = /^(inline|contents|ruby)/;

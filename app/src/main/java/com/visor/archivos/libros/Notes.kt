@@ -244,7 +244,9 @@ const val NOTES_SCRIPT = """
   st.textContent = 'html body span.visor-nota{display:inline-block;width:.72em;height:.72em;margin:0 .1em 0 .12em;vertical-align:super;' +
     'background-color:var(--visor-nota,#1F5FA8) !important;opacity:.8;-webkit-user-select:none;user-select:none;' +
     '-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z%27/%3E%3C/svg%3E") center/contain no-repeat;' +
-    'mask:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z%27/%3E%3C/svg%3E") center/contain no-repeat}';
+    'mask:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z%27/%3E%3C/svg%3E") center/contain no-repeat}' +
+    // Resaltado amarillo translúcido: no toca el texto ni el color de la letra, así que no cambia la paginación
+    '::highlight(visor-nota){background-color:var(--visor-resalte,rgba(255,214,0,.45))}';
   (document.head || document.documentElement).appendChild(st);
   function full(){ var r = document.createRange(); r.selectNodeContents(b); return r.toString(); }
   function offset(node, off){ var r = document.createRange(); r.setStart(b, 0); r.setEnd(node, off); return r.toString().length; }
@@ -271,20 +273,27 @@ const val NOTES_SCRIPT = """
       return JSON.stringify({ text: text, start: start, end: end, total: total });
     },
     clear: function(){ var s = window.getSelection(); if (s) s.removeAllRanges(); },
-    // notes: [{id, start, end, quote}]; color: el de los enlaces del tema
-    apply: function(notes, color){
-      document.documentElement.style.setProperty('--visor-nota', color);
+    // notes: [{id, start, end, quote}]; color: el de los enlaces del tema; dark: página de fondo oscuro
+    apply: function(notes, color, dark){
+      var root = document.documentElement.style;
+      root.setProperty('--visor-nota', color);
+      // En oscuro, amarillo más tenue: con letra clara, un fondo vivo le quitaría contraste
+      root.setProperty('--visor-resalte', dark ? 'rgba(255,200,0,.28)' : 'rgba(255,214,0,.45)');
+      root.setProperty('--visor-voz', dark ? 'rgba(138,180,248,.30)' : 'rgba(66,133,244,.26)');
       Array.prototype.slice.call(document.querySelectorAll('.visor-nota')).forEach(function(e){ e.remove(); });
       var text = full(), squash = function(t){ return t.replace(/\s+/g, ''); };
+      var spans = [];
       notes.forEach(function(x){
-        var end = x.end;
+        var start = x.start, end = x.end;
         // Si el libro ha cambiado, se busca el fragmento por su texto
         if (squash(text.slice(x.start, x.end)) !== squash(x.quote)) {
           var first = x.quote.split('\n')[0];
           var k = text.indexOf(first);
           if (k < 0) return;
+          start = k;
           end = k + first.length;
         }
+        spans.push([start, end]);
         // La marca va tras la puntuación que cierra el fragmento, no entre la palabra y el punto
         while (end < text.length && /[.,;:!?…»"”’)\]]/.test(text[end])) end++;
         var at = locate(end);
@@ -296,6 +305,17 @@ const val NOTES_SCRIPT = """
         var rest = at.n.splitText(at.o);
         at.n.parentNode.insertBefore(m, rest);
       });
+      // Las marcas están vacías, así que las posiciones del texto siguen valiendo
+      if (window.CSS && CSS.highlights && window.Highlight) {
+        var h = new Highlight();
+        spans.forEach(function(p){
+          var a = locate(p[0]), z = locate(p[1]);
+          if (!a || !z) return;
+          var r = document.createRange();
+          try { r.setStart(a.n, a.o); r.setEnd(z.n, z.o); h.add(r); } catch (e) {}
+        });
+        CSS.highlights.set('visor-nota', h);
+      }
       return document.querySelectorAll('.visor-nota').length;
     },
     // Marca bajo el dedo (coordenadas CSS), con margen para que sea fácil acertar
