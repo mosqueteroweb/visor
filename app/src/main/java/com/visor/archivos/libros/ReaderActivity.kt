@@ -1,5 +1,7 @@
 package com.visor.archivos.libros
 
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.unit.sp
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import com.visor.archivos.R
@@ -1132,14 +1134,9 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
 
         // Con las barras ocultas queda un indicador discreto de por dónde se va
         if (paged && !barsVisible) {
-            Text(
-                stringResource(R.string.page_status_hidden, controller.page + 1, controller.pageCount, controller.chapter + 1, percent),
-                style = MaterialTheme.typography.labelMedium,
+            StatusLine(
+                stringResource(R.string.page_status_short, controller.page + 1, controller.pageCount, controller.chapter + 1, percent),
                 color = Color(colors.foreground).copy(alpha = 0.8f),
-                textAlign = TextAlign.Center,
-                // Una sola línea: si con la letra del sistema muy grande no cabe, se corta al final
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 // Margen ancho solo con la voz en marcha, para no quedar bajo su botón de pausa
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = if (voice.active) 64.dp else 16.dp)
@@ -1196,16 +1193,14 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                     }
                     Column(Modifier.weight(1f).padding(horizontal = if (paged) 4.dp else 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val target = seeking
-                        val chapterLabel = stringResource(R.string.chapter_of, controller.chapter + 1, controller.spine.size)
-                        Text(
+                        // El mismo formato que el pie con las barras ocultas
+                        StatusLine(
                             when {
                                 target != null -> stringResource(R.string.go_to_percent, (target * 100).roundToInt(), controller.chapterAt(target) + 1)
-                                paged -> stringResource(R.string.page_status, controller.page + 1, controller.pageCount, chapterLabel, percent)
-                                else -> stringResource(R.string.chapter_status, chapterLabel, percent)
+                                paged -> stringResource(R.string.page_status_short, controller.page + 1, controller.pageCount, controller.chapter + 1, percent)
+                                else -> stringResource(R.string.chapter_status, controller.chapter + 1, percent)
                             },
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            color = LocalContentColor.current,
                         )
                         // Arrastrando se salta a cualquier punto del libro
                         Slider(
@@ -1441,6 +1436,20 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** Línea de posición: siempre en una línea; si no cabe, la letra se reduce un poco antes de cortarse. */
+@Composable
+private fun StatusLine(text: String, color: Color, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.labelMedium
+    androidx.compose.foundation.text.BasicText(
+        text,
+        modifier = modifier,
+        style = style.copy(color = color, textAlign = TextAlign.Center),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
 }
 
 private fun rateLabel(r: Float) = (if (r % 1f == 0f) r.toInt().toString() else r.toString().replace('.', ',')) + "×"
