@@ -183,7 +183,7 @@
     <string name="selection_failed">The selection couldn\'t be read.</string>
     <string name="book_cannot_show">This book can\'t be displayed.</string>
     <string name="chapter_n">Chapter %1$d</string>
-    <string name="page_status_hidden">Page %1$d of %2$d in chapter · %3$d%% of book</string>
+    <string name="page_status_hidden">Page %1$d/%2$d · Chapter %3$d · %4$d%% of book</string>
     <string name="read_aloud">Read aloud</string>
     <string name="notes">Notes</string>
     <string name="toc">Contents</string>

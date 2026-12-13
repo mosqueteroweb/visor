@@ -260,7 +260,7 @@ t("book_gone", "El libro ya no está en la estantería.", "The book is no longer
 t("selection_failed", "No se ha podido leer la selección.", "The selection couldn't be read.")
 t("book_cannot_show", "Este libro no se puede mostrar.", "This book can't be displayed.")
 t("chapter_n", "Capítulo %1$d", "Chapter %1$d")
-t("page_status_hidden", "Página %1$d de %2$d del capítulo · %3$d %% del libro", "Page %1$d of %2$d in chapter · %3$d%% of book")
+t("page_status_hidden", "Pág. %1$d/%2$d · Capítulo %3$d · %4$d %% libro", "Page %1$d/%2$d · Chapter %3$d · %4$d%% of book")
 t("read_aloud", "Leer en voz alta", "Read aloud")
 t("notes", "Notas", "Notes")
 t("toc", "Índice", "Contents")

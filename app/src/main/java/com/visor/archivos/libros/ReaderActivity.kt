@@ -1133,12 +1133,17 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
         // Con las barras ocultas queda un indicador discreto de por dónde se va
         if (paged && !barsVisible) {
             Text(
-                stringResource(R.string.page_status_hidden, controller.page + 1, controller.pageCount, percent),
+                stringResource(R.string.page_status_hidden, controller.page + 1, controller.pageCount, controller.chapter + 1, percent),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(colors.foreground).copy(alpha = 0.8f),
                 textAlign = TextAlign.Center,
-                // Margen a los lados para no quedar bajo el botón de pausa de la voz
-                modifier = Modifier.align(Alignment.BottomCenter).padding(start = 64.dp, end = 64.dp, bottom = (insets.second + 12).dp),
+                // Una sola línea: si con la letra del sistema muy grande no cabe, se corta al final
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // Margen ancho solo con la voz en marcha, para no quedar bajo su botón de pausa
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = if (voice.active) 64.dp else 16.dp)
+                    .padding(bottom = (insets.second + 12).dp),
             )
         }
 
