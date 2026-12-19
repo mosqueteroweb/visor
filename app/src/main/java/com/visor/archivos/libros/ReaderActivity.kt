@@ -18,6 +18,7 @@ import android.view.GestureDetector
 import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.Menu
+import android.view.MenuInflater
 import android.view.MenuItem
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityManager
@@ -191,6 +192,9 @@ private val selfClosing = Regex(
 )
 private val headOpen = Regex("<head(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
 private val bodyClose = Regex("</body\\s*>", RegexOption.IGNORE_CASE)
+
+/** Tiempo que la selección debe llevar quieta para volver a mostrar su menú si sigue oculto. */
+private const val MENU_REST_MS = 600L
 
 /**
  * Paginación. El capítulo se maqueta en columnas del ancho de la pantalla y se pasa de página
@@ -384,10 +388,83 @@ private class ReaderWebView(context: Context) : WebView(context) {
         private set
 
     override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
-        super.startActionMode(callback?.let(::NoteActionCallback), type)
+        super.startActionMode(callback?.let(::NoteActionCallback), type)?.let(::SelectionMode)
 
     override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
         super.startActionMode(callback?.let(::NoteActionCallback))
+
+    /**
+     * El menú de la selección, sin quedarse escondido. Mientras se arrastra un tirador, el WebView lo
+     * oculta y al soltar lo abre de nuevo; pero si la selección toca un párrafo que viene de la página
+     * anterior, ese segundo paso no llega y lo sigue ocultando sin fin. Aquí, si la selección lleva un
+     * momento quieta y el menú continúa oculto, se muestra; si vuelve a moverse, se oculta otra vez.
+     */
+    private inner class SelectionMode(private val mode: ActionMode) : ActionMode() {
+        private var hidden = false
+        private var forced = false
+        private val lastRect = Rect()
+        private val show = Runnable {
+            if (hidden && selecting) {
+                forced = true
+                mode.hide(0)
+                mode.invalidateContentRect()
+            }
+        }
+
+        override fun hide(duration: Long) {
+            val hide = duration != 0L
+            if (hide && forced) return
+            if (hide && !hidden) waitForRest()
+            if (!hide) stopWaiting()
+            hidden = hide
+            mode.hide(duration)
+        }
+
+        override fun invalidateContentRect() {
+            mode.invalidateContentRect()
+            if (contentRect == lastRect) return
+            lastRect.set(contentRect)
+            if (!hidden) return
+            if (forced) {
+                forced = false
+                mode.hide(DEFAULT_HIDE_DURATION.toLong())
+            }
+            waitForRest()
+        }
+
+        private fun waitForRest() {
+            removeCallbacks(show)
+            postDelayed(show, MENU_REST_MS)
+        }
+
+        private fun stopWaiting() {
+            removeCallbacks(show)
+            forced = false
+        }
+
+        override fun finish() {
+            stopWaiting()
+            mode.finish()
+        }
+
+        override fun setTitle(title: CharSequence?) { mode.title = title }
+        override fun setTitle(resId: Int) = mode.setTitle(resId)
+        override fun setSubtitle(subtitle: CharSequence?) { mode.subtitle = subtitle }
+        override fun setSubtitle(resId: Int) = mode.setSubtitle(resId)
+        override fun setCustomView(view: View?) { mode.customView = view }
+        override fun setType(type: Int) { mode.type = type }
+        override fun getType(): Int = mode.type
+        override fun invalidate() = mode.invalidate()
+        override fun getMenu(): Menu = mode.menu
+        override fun getTitle(): CharSequence? = mode.title
+        override fun getSubtitle(): CharSequence? = mode.subtitle
+        override fun getCustomView(): View? = mode.customView
+        override fun getMenuInflater(): MenuInflater = mode.menuInflater
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) = mode.onWindowFocusChanged(hasWindowFocus)
+    }
+
+    /** Dónde está la selección, según el último aviso del WebView. */
+    private val contentRect = Rect()
 
     /** Añade «Nota» al principio del menú que Android muestra al seleccionar texto. */
     private inner class NoteActionCallback(private val inner: ActionMode.Callback) : ActionMode.Callback2() {
@@ -426,6 +503,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
 
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
             if (inner is ActionMode.Callback2) inner.onGetContentRect(mode, view, outRect) else super.onGetContentRect(mode, view, outRect)
+            contentRect.set(outRect)
         }
     }
 
