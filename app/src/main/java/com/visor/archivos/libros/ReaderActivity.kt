@@ -205,10 +205,21 @@ private const val PAGER_SCRIPT = """
     b.style.transform = 'none';
     document.documentElement.scrollLeft = 0; b.scrollLeft = 0; window.scrollTo(0, 0);
     // El paso entre pantallas es el ancho que la app dio al cuerpo, no el de la ventana
-    var V = parseFloat(getComputedStyle(b).width) || window.innerWidth;
+    ['width', 'column-width', 'column-count'].forEach(function(p){ b.style.removeProperty(p); });
+    var cs = getComputedStyle(b);
+    var V = parseFloat(cs.width) || window.innerWidth;
+    var side = parseFloat(cs.paddingLeft) || 0;
+    var perPage = Math.max(1, Math.round(V / ((parseFloat(cs.columnWidth) || V) + 2 * side)));
     var end = document.getElementById('visor-fin');
     var left = end ? end.getBoundingClientRect().left : 0;
-    return { V: V, pages: Math.max(1, Math.floor((left + 1) / V) + 1) };
+    var pages = Math.max(1, Math.floor((left + 1) / V) + 1);
+    // La caja del cuerpo abarca todas las páginas. Si solo ocupa la primera, el resto del texto se
+    // desborda y, al llevar el tirador de la selección a un margen o un hueco en blanco, el motor
+    // salta al principio del capítulo. Las columnas miden lo mismo que antes.
+    b.style.setProperty('width', (pages * V) + 'px', 'important');
+    b.style.setProperty('column-width', 'auto', 'important');
+    b.style.setProperty('column-count', String(pages * perPage), 'important');
+    return { V: V, pages: pages };
   }
   function show(v, k, animate){
     b.style.transition = animate ? 'transform .18s ease-out' : 'none';
@@ -236,6 +247,8 @@ private const val PAGER_SCRIPT = """
       var k = this.page + delta;
       if (k < 0) return 'prev';
       if (k >= this.pages) return 'next';
+      // La selección no se lleva a otra página: «Nota» guardaría un texto que ya no se ve
+      if (delta) { var s = window.getSelection(); if (s) s.removeAllRanges(); }
       b.getBoundingClientRect();
       this.page = k;
       show(this, k, true);

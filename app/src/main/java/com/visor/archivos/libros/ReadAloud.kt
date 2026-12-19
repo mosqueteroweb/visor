@@ -130,7 +130,7 @@ private const val SPEECH_SCRIPT = """
       this.s = out;
       var start = 0;
       if (fromView) {
-        var paged = !!window.__v && getComputedStyle(b).columnWidth !== 'auto';
+        var paged = !!window.__v && getComputedStyle(b).columnCount !== 'auto';
         start = out.length;
         for (var k = 0; k < out.length; k++) {
           var rc = firstRect(out[k]);
@@ -148,7 +148,7 @@ private const val SPEECH_SCRIPT = """
       if (!follow) return '';
       var rc = firstRect(x);
       var v = window.__v;
-      if (v && getComputedStyle(b).columnWidth !== 'auto') {
+      if (v && getComputedStyle(b).columnCount !== 'auto') {
         var target = Math.floor((absLeft(rc) + 1) / v.V);
         target = Math.max(0, Math.min(v.pages - 1, target));
         if (target === v.page) return '';
