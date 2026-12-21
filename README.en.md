@@ -37,7 +37,7 @@ The type is decided by the file's content, not its extension. The menu can force
 
 ## Shelf
 
-The “Books” tab keeps the ePubs you open and those in the folders you add (subfolders are scanned too). It shows cover and progress, and lets you remove books or folders without deleting the files. “Rescan folders” picks up new books and drops the ones that are gone.
+The “Books” tab keeps the ePubs you open and those in the folders you add (subfolders are scanned too). It shows cover and progress, and lets you remove books or folders without deleting the files. “Rescan folders” picks up new books and drops the ones that are gone; if the folder isn't available at that moment (card, USB, cloud), nothing is dropped. Visor remembers where you were in books that leave the shelf, in case they come back.
 
 ePubs that arrive from another app without a lasting permission are copied inside Visor so they stay on the shelf; removing them deletes that copy.
 

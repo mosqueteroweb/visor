@@ -278,6 +278,24 @@
     <string name="no_rows">La hoja no contiene filas.</string>
     <string name="column_n">Columna %1$d</string>
     <string name="view_full_cell">Ver celda completa</string>
+    <string name="shelf_recovered">El archivo de la estantería estaba dañado. Se ha recuperado de la última copia: puede faltar el cambio más reciente.</string>
+    <string name="shelf_lost">El archivo de la estantería estaba dañado y no se ha podido recuperar. Tus notas y tus archivos no se han tocado: vuelve a añadir tus carpetas y libros.</string>
+    <string name="shelf_save_failed">No se ha podido guardar la estantería ni el punto de lectura. Comprueba si queda espacio en el dispositivo.</string>
+    <string name="notes_recovered">Las notas de este libro estaban dañadas y se han recuperado de la última copia: puede faltar el cambio más reciente.</string>
+    <string name="notes_lost">Las notas de este libro estaban dañadas y no se han podido recuperar.</string>
+    <string name="notes_save_failed">No se han podido guardar las notas. Comprueba si queda espacio en el dispositivo.</string>
+    <string name="no_space">No se ha podido guardar el archivo. Comprueba si queda espacio en el dispositivo.</string>
+    <string name="scan_unavailable">«%1$s» no está disponible ahora. Tus libros siguen en la estantería.</string>
+    <string name="scan_incomplete">alguna subcarpeta no se ha podido leer</string>
+    <string name="remove_folder_q">¿Quitar «%1$s»?</string>
+    <string name="remove_folder">Quitar carpeta</string>
+    <string name="pdf_page_damaged">La página %1$d está dañada y no se puede mostrar.</string>
+    <string name="columns_cut_notice">Tabla muy ancha: se muestran las primeras %1$d columnas de %2$d.</string>
+    <string name="slide_n">Diapositiva %1$d</string>
+    <string name="sheet_n">Hoja %1$d</string>
+    <string name="slide_no_text">(Sin texto)</string>
+    <string name="cell_true">VERDADERO</string>
+    <string name="cell_false">FALSO</string>
     <string name="quoted">«%1$s»</string>
     <string name="percent">%1$d %%</string>
     <plurals name="scan_new">
@@ -291,5 +309,9 @@
     <plurals name="notes_count">
         <item quantity="one">%1$d nota</item>
         <item quantity="other">%1$d notas</item>
+    </plurals>
+    <plurals name="remove_folder_detail">
+        <item quantity="one">Sale %1$d libro de la estantería. El archivo no se borra y, si vuelves a añadir la carpeta, seguirás por donde ibas.</item>
+        <item quantity="other">Salen %1$d libros de la estantería. Los archivos no se borran y, si vuelves a añadir la carpeta, seguirás por donde ibas.</item>
     </plurals>
 </resources>

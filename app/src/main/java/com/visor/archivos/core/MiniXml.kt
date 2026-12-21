@@ -17,11 +17,9 @@ class XmlTag(
  * etiquetas sin cerrar) que un analizador estricto rechaza; aquí basta con encontrar etiquetas y texto.
  */
 object MiniXml {
-    private val comment = Regex("<!--[\\s\\S]*?-->")
-    private val cdata = Regex("<!\\[CDATA\\[([\\s\\S]*?)]]>")
     private val tag = Regex("<(/?)([A-Za-z_][\\w:.\\-]*)([^<>]*?)(/?)>")
-    private val attr = Regex("([^\\s=/>\"']+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))")
-    private val anyTag = Regex("<[^>]*>")
+    // Solo se intenta al principio de cada palabra: si no, un texto largo sin «=» costaría su cuadrado
+    private val attr = Regex("(?<![^\\s=/>\"'])([^\\s=/>\"']+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))")
     private val spaces = Regex("\\s+")
     private val entity = Regex("&(#[xX][0-9a-fA-F]+|#\\d+|[a-zA-Z]+);")
     private val named = mapOf(
@@ -31,9 +29,42 @@ object MiniXml {
     )
 
     /** Borra los comentarios con espacios, para que no cuenten como etiquetas y no se muevan las posiciones. */
-    fun clean(text: String): String = comment.replace(text) { " ".repeat(it.value.length) }
+    fun clean(text: String): String = replaceBetween(text, "<!--", "-->") { from, to -> repeat(to - from) { append(' ') } }
 
-    fun tags(text: String): List<XmlTag> = tag.findAll(text).map { m ->
+    /**
+     * Sustituye cada tramo de [open] a [close], ambos incluidos. Recorre el texto una sola vez: con
+     * una expresión regular, un archivo lleno de aperturas sin cerrar bloqueaba el análisis minutos.
+     */
+    private inline fun replaceBetween(text: String, open: String, close: String, with: StringBuilder.(Int, Int) -> Unit): String {
+        var start = text.indexOf(open)
+        if (start < 0) return text
+        val out = StringBuilder(text.length)
+        var from = 0
+        while (start >= 0) {
+            val end = text.indexOf(close, start + open.length)
+            if (end < 0) break
+            out.append(text, from, start)
+            out.with(start, end + close.length)
+            from = end + close.length
+            start = text.indexOf(open, from)
+        }
+        return out.append(text, from, text.length).toString()
+    }
+
+    /** Tramos «<…>» sin otro «<» dentro, los únicos que pueden ser una etiqueta. */
+    private fun candidates(text: String): Sequence<Pair<Int, Int>> = sequence {
+        var i = text.indexOf('<')
+        while (i >= 0) {
+            var j = i + 1
+            while (j < text.length && text[j] != '<' && text[j] != '>') j++
+            if (j >= text.length) break
+            if (text[j] == '>') yield(i to j + 1)
+            i = if (text[j] == '<') j else text.indexOf('<', j)
+        }
+    }
+
+    fun tags(text: String): List<XmlTag> = candidates(text).mapNotNull { (from, to) ->
+        val m = tag.matchEntire(text.substring(from, to)) ?: return@mapNotNull null
         val attrs = HashMap<String, String>()
         for (a in attr.findAll(m.groupValues[3])) {
             val key = a.groupValues[1].lowercase()
@@ -46,15 +77,16 @@ object MiniXml {
             closing = m.groupValues[1] == "/",
             selfClosing = m.groupValues[4] == "/",
             attrs = attrs,
-            start = m.range.first,
-            end = m.range.last + 1,
+            start = from,
+            end = from + m.value.length,
         )
     }.toList()
 
     /** Texto visible entre dos posiciones, sin etiquetas y con los espacios normalizados. */
     fun innerText(text: String, from: Int, to: Int): String {
-        val raw = cdata.replace(text.substring(from, to)) { it.groupValues[1] }
-        return decode(anyTag.replace(raw, " ")).replace(spaces, " ").trim()
+        val part = text.substring(from, to)
+        val raw = replaceBetween(part, "<![CDATA[", "]]>") { a, b -> append(part, a + 9, b - 3) }
+        return decode(replaceBetween(raw, "<", ">") { _, _ -> append(' ') }).replace(spaces, " ").trim()
     }
 
     fun decode(s: String): String = if ('&' !in s) s else entity.replace(s) { m ->

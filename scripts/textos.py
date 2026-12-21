@@ -365,6 +365,34 @@ t("no_rows", "La hoja no contiene filas.", "The sheet contains no rows.")
 t("column_n", "Columna %1$d", "Column %1$d")
 t("view_full_cell", "Ver celda completa", "View full cell")
 
+# Datos a salvo y archivos dañados
+t("shelf_recovered", "El archivo de la estantería estaba dañado. Se ha recuperado de la última copia: puede faltar el cambio más reciente.",
+  "The shelf file was damaged. It has been restored from the last copy: the most recent change may be missing.")
+t("shelf_lost", "El archivo de la estantería estaba dañado y no se ha podido recuperar. Tus notas y tus archivos no se han tocado: vuelve a añadir tus carpetas y libros.",
+  "The shelf file was damaged and couldn't be restored. Your notes and files haven't been touched: add your folders and books again.")
+t("shelf_save_failed", "No se ha podido guardar la estantería ni el punto de lectura. Comprueba si queda espacio en el dispositivo.",
+  "The shelf and reading position couldn't be saved. Check whether there's space left on the device.")
+t("notes_recovered", "Las notas de este libro estaban dañadas y se han recuperado de la última copia: puede faltar el cambio más reciente.",
+  "This book's notes were damaged and have been restored from the last copy: the most recent change may be missing.")
+t("notes_lost", "Las notas de este libro estaban dañadas y no se han podido recuperar.", "This book's notes were damaged and couldn't be restored.")
+t("notes_save_failed", "No se han podido guardar las notas. Comprueba si queda espacio en el dispositivo.", "The notes couldn't be saved. Check whether there's space left on the device.")
+t("no_space", "No se ha podido guardar el archivo. Comprueba si queda espacio en el dispositivo.", "The file couldn't be saved. Check whether there's space left on the device.")
+t("scan_unavailable", "«%1$s» no está disponible ahora. Tus libros siguen en la estantería.", "“%1$s” isn't available right now. Your books are still on the shelf.")
+t("scan_incomplete", "alguna subcarpeta no se ha podido leer", "some subfolders couldn't be read")
+t("remove_folder_q", "¿Quitar «%1$s»?", "Remove “%1$s”?")
+p("remove_folder_detail", ("Sale %1$d libro de la estantería. El archivo no se borra y, si vuelves a añadir la carpeta, seguirás por donde ibas.",
+                           "%1$d book leaves the shelf. The file isn't deleted and, if you add the folder again, you'll pick up where you left off."),
+  ("Salen %1$d libros de la estantería. Los archivos no se borran y, si vuelves a añadir la carpeta, seguirás por donde ibas.",
+   "%1$d books leave the shelf. The files aren't deleted and, if you add the folder again, you'll pick up where you left off."))
+t("remove_folder", "Quitar carpeta", "Remove folder")
+t("pdf_page_damaged", "La página %1$d está dañada y no se puede mostrar.", "Page %1$d is damaged and can't be shown.")
+t("columns_cut_notice", "Tabla muy ancha: se muestran las primeras %1$d columnas de %2$d.", "Very wide table: showing the first %1$d of %2$d columns.")
+t("slide_n", "Diapositiva %1$d", "Slide %1$d")
+t("sheet_n", "Hoja %1$d", "Sheet %1$d")
+t("slide_no_text", "(Sin texto)", "(No text)")
+t("cell_true", "VERDADERO", "TRUE")
+t("cell_false", "FALSO", "FALSE")
+
 t("quoted", "«%1$s»", "“%1$s”")
 
 t("percent", "%1$d %%", "%1$d%%")

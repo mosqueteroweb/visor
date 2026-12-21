@@ -33,6 +33,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,7 +79,18 @@ fun TableViewer(
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
-    TableViewer(t, search, listState, contentPadding, modifier)
+    Column(modifier) {
+        if (t.totalColumns > t.columns) {
+            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    stringResource(R.string.columns_cut_notice, t.columns, t.totalColumns),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+        TableViewer(t, search, listState, contentPadding, Modifier.weight(1f))
+    }
 }
 
 /** Hoja de cálculo (XLSX/ODS) con selector de pestañas si tiene más de una hoja. */

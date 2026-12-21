@@ -94,6 +94,7 @@ import com.visor.archivos.core.JsonFormat
 import com.visor.archivos.core.Office
 import com.visor.archivos.core.OfficeDoc
 import com.visor.archivos.core.OfficeException
+import com.visor.archivos.core.OfficeTexts
 import com.visor.archivos.core.Pgn
 import com.visor.archivos.core.PgnGame
 import com.visor.archivos.core.Syntax
@@ -170,7 +171,8 @@ class ViewerActivity : ComponentActivity() {
 
     /** Otra app no puede pedir a Visor que le enseñe sus propios archivos internos. */
     private fun isForeign(uri: Uri): Boolean = when (uri.scheme) {
-        "content" -> uri.authority != "$packageName.archivos"
+        // Android acepta «usuario@autoridad» como la misma dirección
+        "content" -> uri.authority?.substringAfterLast('@') != "$packageName.archivos"
         "file" -> {
             val path = runCatching { File(uri.path.orEmpty()).canonicalPath }.getOrNull()
             val own = listOfNotNull(dataDir, cacheDir, filesDir, externalCacheDir).map { it.canonicalPath }
@@ -186,10 +188,15 @@ class ViewerActivity : ComponentActivity() {
     }
 
     /** El texto compartido sin archivo se guarda en la caché para tratarlo como cualquier otro. */
-    private fun sharedTextFile(text: String): Uri {
+    private fun sharedTextFile(text: String): Uri? {
         val dir = File(cacheDir, "compartido").apply { mkdirs() }
         val file = File(dir, getString(R.string.shared_text_file))
-        file.writeText(text)
+        try {
+            file.writeText(text)
+        } catch (e: java.io.IOException) {
+            toast(this, getString(R.string.no_space))
+            return null
+        }
         sharedText = file
         // A través del proveedor propio, para poder reenviarlo después a otras apps
         return FileProvider.getUriForFile(this, "$packageName.archivos", file)
@@ -474,7 +481,7 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                         val officeState by produceState<Load<Pair<OfficeDoc, TextDoc?>>>(Load.Loading, uri) {
                             value = try {
                                 withContext(Dispatchers.IO) {
-                                    val parsed = Docs.open(context, uri).use { Office.parse(it, state.value.name, state.value.mime) }
+                                    val parsed = Docs.open(context, uri).use { Office.parse(it, OfficeTexts.from(context), state.value.name, state.value.mime) }
                                     val textDoc = (parsed as? OfficeDoc.Document)?.let {
                                         withContext(Dispatchers.Default) {
                                             TextDoc.build(DecodedText(it.plainText, "UTF-8"), Syntax.NONE, it.truncated)

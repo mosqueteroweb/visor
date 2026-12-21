@@ -99,4 +99,6 @@ dependencies {
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.39.2")
 
     testImplementation("junit:junit:4.13.2")
+    // En el móvil lo trae Android; en las pruebas del ordenador hace falta el de verdad
+    testImplementation("org.json:json:20250517")
 }

@@ -16,8 +16,10 @@ class RecentsStore(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("recientes", Context.MODE_PRIVATE)
 
-    fun list(): List<Recent> {
-        val raw = prefs.getString(KEY, null) ?: return emptyList()
+    fun list(): List<Recent> = list(KEY)
+
+    private fun list(key: String): List<Recent> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).map { i ->
@@ -53,9 +55,29 @@ class RecentsStore(context: Context) {
         save(list().filterNot { it.uri == uri })
     }
 
+    /**
+     * Vacía la lista ya, aunque la app se cierre en este momento. Los permisos se sueltan después, en
+     * [forgetCleared], para poder deshacerlo con [undoClear].
+     */
     fun clear() {
-        list().forEach { release(it.uri) }
-        save(emptyList())
+        forgetCleared()
+        prefs.edit().putString(CLEARED, prefs.getString(KEY, null)).remove(KEY).apply()
+    }
+
+    fun undoClear() {
+        val now = list()
+        val back = list(CLEARED).filter { old -> now.none { it.uri == old.uri } }
+        prefs.edit().remove(CLEARED).apply()
+        save((now + back).take(MAX))
+    }
+
+    /** Suelta los permisos de lo que se vació, salvo lo que se haya vuelto a abrir. */
+    fun forgetCleared() {
+        val cleared = list(CLEARED)
+        if (cleared.isEmpty()) return
+        val now = list().map { it.uri }.toHashSet()
+        cleared.filter { it.uri !in now }.forEach { release(it.uri) }
+        prefs.edit().remove(CLEARED).apply()
     }
 
     private fun release(uri: Uri) {
@@ -80,6 +102,7 @@ class RecentsStore(context: Context) {
 
     private companion object {
         const val KEY = "items"
+        const val CLEARED = "vaciados"
         const val MAX = 30
     }
 }

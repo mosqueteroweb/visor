@@ -37,7 +37,7 @@ El tipo se decide por el contenido del archivo, no por su extensión. Desde el m
 
 ## Estantería
 
-La pestaña «Libros» guarda los ePub abiertos y los de las carpetas que se añadan (se analizan también las subcarpetas). Muestra portada y progreso, y permite quitar libros o carpetas sin borrar los archivos. «Volver a analizar carpetas» recoge los libros nuevos y quita los que ya no están.
+La pestaña «Libros» guarda los ePub abiertos y los de las carpetas que se añadan (se analizan también las subcarpetas). Muestra portada y progreso, y permite quitar libros o carpetas sin borrar los archivos. «Volver a analizar carpetas» recoge los libros nuevos y quita los que ya no están; si la carpeta no está disponible en ese momento (tarjeta, USB, nube), no quita nada. Visor recuerda por dónde ibas en los libros que salen de la estantería, por si vuelven.
 
 Los ePub que llegan desde otra app sin permiso duradero se copian dentro de Visor para que sigan en la estantería; al quitarlos, se borra esa copia.
 

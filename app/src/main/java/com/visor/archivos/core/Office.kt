@@ -1,11 +1,14 @@
 package com.visor.archivos.core
 
+import android.content.Context
 import androidx.annotation.StringRes
 import com.visor.archivos.R
+import com.visor.archivos.ui.Lang
 
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.StringReader
+import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.util.Locale
 import java.util.zip.ZipException
@@ -46,6 +49,30 @@ sealed class OfficeDoc {
         val sheets: List<OfficeSheet>,
         override val truncated: Boolean = false,
     ) : OfficeDoc()
+}
+
+/** Lo que la app añade o traduce al mostrar un documento, en su idioma. [decimal]: separador de los números. */
+class OfficeTexts(
+    val slide: (Int) -> String,
+    val sheet: (Int) -> String,
+    val noText: String,
+    val yes: String,
+    val no: String,
+    val decimal: Char,
+) {
+    companion object {
+        fun from(context: Context): OfficeTexts {
+            val c = Lang.strings(context)
+            return OfficeTexts(
+                slide = { c.getString(R.string.slide_n, it) },
+                sheet = { c.getString(R.string.sheet_n, it) },
+                noText = c.getString(R.string.slide_no_text),
+                yes = c.getString(R.string.cell_true),
+                no = c.getString(R.string.cell_false),
+                decimal = DecimalFormatSymbols.getInstance(c.resources.configuration.locales[0]).decimalSeparator,
+            )
+        }
+    }
 }
 
 /** [textRes]: el texto que se enseña, en el idioma de la app. */
@@ -90,7 +117,7 @@ object Office {
     }.getOrDefault(false)
 
     /** Extrae el contenido de un documento OOXML o OpenDocument desde su flujo ZIP. */
-    fun parse(input: InputStream, name: String? = null, mime: String? = null): OfficeDoc {
+    fun parse(input: InputStream, texts: OfficeTexts, name: String? = null, mime: String? = null): OfficeDoc {
         val entries = HashMap<String, ByteArray>()
         var totalBytes = 0
         var count = 0
@@ -130,9 +157,9 @@ object Office {
 
         return when {
             "word/document.xml" in entries -> parseDocx(entries, truncated)
-            "xl/workbook.xml" in entries -> parseXlsx(entries, truncated)
-            "ppt/presentation.xml" in entries -> parsePptx(entries, truncated)
-            "content.xml" in entries -> parseOdf(entries, name, mime, truncated)
+            "xl/workbook.xml" in entries -> parseXlsx(entries, texts, truncated)
+            "ppt/presentation.xml" in entries -> parsePptx(entries, texts, truncated)
+            "content.xml" in entries -> parseOdf(entries, texts, name, mime, truncated)
             else -> throw OfficeException(R.string.office_unsupported)
         }
     }
@@ -463,7 +490,7 @@ object Office {
     // PPTX
     // -------------------------------------------------------------------------
 
-    private fun parsePptx(entries: Map<String, ByteArray>, zipTruncated: Boolean): OfficeDoc.Document {
+    private fun parsePptx(entries: Map<String, ByteArray>, texts: OfficeTexts, zipTruncated: Boolean): OfficeDoc.Document {
         val rels = entries["ppt/_rels/presentation.xml.rels"]?.let { parseRels(it, "ppt/presentation.xml") }.orEmpty()
         val slidePaths = ArrayList<String>()
         entries["ppt/presentation.xml"]?.let { presBytes ->
@@ -489,10 +516,10 @@ object Office {
         slidePaths.forEachIndexed { index, path ->
             val bytes = entries[path] ?: return@forEachIndexed
             if (index > 0) out.rule()
-            out.heading(2, "Diapositiva ${index + 1}")
+            out.heading(2, texts.slide(index + 1))
             val before = out.length
             parsePptxSlide(bytes, out)
-            if (out.length == before) out.paragraph("*(Sin texto)*", "(Sin texto)")
+            if (out.length == before) out.paragraph("*${texts.noText}*", texts.noText)
         }
         return out.build(OfficeFormat.PPTX)
     }
@@ -592,7 +619,7 @@ object Office {
     // XLSX
     // -------------------------------------------------------------------------
 
-    private fun parseXlsx(entries: Map<String, ByteArray>, zipTruncated: Boolean): OfficeDoc.Spreadsheet {
+    private fun parseXlsx(entries: Map<String, ByteArray>, texts: OfficeTexts, zipTruncated: Boolean): OfficeDoc.Spreadsheet {
         val sharedStrings = entries["xl/sharedstrings.xml"]?.let(::parseSharedStrings).orEmpty()
         val dateStyles = entries["xl/styles.xml"]?.let(::parseXlsxDateStyles) ?: BooleanArray(0)
         val rels = entries["xl/_rels/workbook.xml.rels"]?.let { parseRels(it, "xl/workbook.xml") }.orEmpty()
@@ -607,7 +634,7 @@ object Office {
                             date1904 = true
                         }
                         "sheet" -> {
-                            val name = attributes.attr("name").orEmpty().ifBlank { "Hoja ${sheetDefs.size + 1}" }
+                            val name = attributes.attr("name").orEmpty().ifBlank { texts.sheet(sheetDefs.size + 1) }
                             val rId = attributes.relId()
                             val target = rId?.let(rels::get)
                             if (target != null && target in entries) sheetDefs.add(name to target)
@@ -620,14 +647,14 @@ object Office {
             entries.keys
                 .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
                 .sortedBy { Regex("(\\d+)\\.xml$").find(it)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE }
-                .forEachIndexed { idx, path -> sheetDefs.add("Hoja ${idx + 1}" to path) }
+                .forEachIndexed { idx, path -> sheetDefs.add(texts.sheet(idx + 1) to path) }
         }
 
         var truncated = zipTruncated
         val sheets = ArrayList<OfficeSheet>()
         for ((sheetName, path) in sheetDefs) {
             val bytes = entries[path] ?: continue
-            val (table, sheetTruncated) = parseXlsxSheet(bytes, sharedStrings, dateStyles, date1904)
+            val (table, sheetTruncated) = parseXlsxSheet(bytes, texts, sharedStrings, dateStyles, date1904)
             if (sheetTruncated) truncated = true
             sheets.add(OfficeSheet(sheetName, table))
         }
@@ -731,6 +758,7 @@ object Office {
 
     private fun parseXlsxSheet(
         bytes: ByteArray,
+        texts: OfficeTexts,
         sharedStrings: List<String>,
         dateStyles: BooleanArray,
         date1904: Boolean,
@@ -797,13 +825,13 @@ object Office {
                             val text = when (cellType) {
                                 "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
                                 "inlineStr", "str", "e" -> raw
-                                "b" -> if (raw == "1") "VERDADERO" else "FALSO"
+                                "b" -> if (raw == "1") texts.yes else texts.no
                                 else -> {
                                     val num = raw.toDoubleOrNull()
                                     if (num != null && cellStyle in dateStyles.indices && dateStyles[cellStyle] && num in 0.0..2_958_465.0) {
                                         formatExcelDate(num, date1904)
                                     } else {
-                                        formatGeneralNumber(raw)
+                                        formatGeneralNumber(raw, texts.decimal)
                                     }
                                 }
                             }
@@ -829,9 +857,9 @@ object Office {
 
     /**
      * Número como lo muestra Excel en formato «General»: como mucho 15 cifras significativas
-     * (67.29000000000001 → 67,29) y coma decimal. Si no es un número, se deja tal cual.
+     * (67.29000000000001 → 67,29) y el separador decimal del idioma. Si no es un número, se deja tal cual.
      */
-    internal fun formatGeneralNumber(raw: String): String {
+    internal fun formatGeneralNumber(raw: String, decimal: Char): String {
         val num = raw.trim().toDoubleOrNull() ?: return raw
         if (num.isNaN() || num.isInfinite()) return raw
         if (num == 0.0) return "0"
@@ -841,7 +869,7 @@ object Office {
             .round(java.math.MathContext(15))
             .stripTrailingZeros()
             .toPlainString()
-        return plain.replace('.', ',')
+        return plain.replace('.', decimal)
     }
 
     internal fun parseCellColumn(ref: String): Int? {
@@ -881,7 +909,7 @@ object Office {
     // OpenDocument (ODT / ODS / ODP)
     // -------------------------------------------------------------------------
 
-    private fun parseOdf(entries: Map<String, ByteArray>, name: String?, mime: String?, zipTruncated: Boolean): OfficeDoc {
+    private fun parseOdf(entries: Map<String, ByteArray>, texts: OfficeTexts, name: String?, mime: String?, zipTruncated: Boolean): OfficeDoc {
         val contentBytes = entries["content.xml"]!!
         val declaredMime = entries["mimetype"]?.toString(Charsets.UTF_8)?.trim()
         val format = when (declaredMime) {
@@ -892,8 +920,8 @@ object Office {
         }
         return when (format) {
             OfficeFormat.ODT -> parseOdt(contentBytes, zipTruncated)
-            OfficeFormat.ODS -> parseOds(contentBytes, zipTruncated)
-            OfficeFormat.ODP -> parseOdp(contentBytes, zipTruncated)
+            OfficeFormat.ODS -> parseOds(contentBytes, texts, zipTruncated)
+            OfficeFormat.ODP -> parseOdp(contentBytes, texts, zipTruncated)
             else -> throw OfficeException(R.string.office_od_unsupported)
         }
     }
@@ -1038,7 +1066,7 @@ object Office {
         return out.build(OfficeFormat.ODT)
     }
 
-    private fun parseOdp(contentBytes: ByteArray, zipTruncated: Boolean): OfficeDoc.Document {
+    private fun parseOdp(contentBytes: ByteArray, texts: OfficeTexts, zipTruncated: Boolean): OfficeDoc.Document {
         val out = DocBuilder(zipTruncated)
         parseXml(contentBytes, object : DefaultHandler() {
             var inPresentation = false
@@ -1069,7 +1097,7 @@ object Office {
                         val pageName = attributes.attr("name")?.takeIf {
                             it.isNotBlank() && !it.matches(Regex("page\\d+", RegexOption.IGNORE_CASE))
                         }
-                        out.heading(2, if (pageName != null) "Diapositiva $slideIndex — $pageName" else "Diapositiva $slideIndex")
+                        out.heading(2, if (pageName != null) "${texts.slide(slideIndex)} — $pageName" else texts.slide(slideIndex))
                         slideStartLength = out.length
                     }
                     "list" -> if (inPage) listDepth++
@@ -1131,7 +1159,7 @@ object Office {
                         inTable = false
                     }
                     "page" -> {
-                        if (out.length == slideStartLength) out.paragraph("*(Sin texto)*", "(Sin texto)")
+                        if (out.length == slideStartLength) out.paragraph("*${texts.noText}*", texts.noText)
                         inPage = false
                     }
                 }
@@ -1140,7 +1168,7 @@ object Office {
         return out.build(OfficeFormat.ODP)
     }
 
-    private fun parseOds(contentBytes: ByteArray, zipTruncated: Boolean): OfficeDoc.Spreadsheet {
+    private fun parseOds(contentBytes: ByteArray, texts: OfficeTexts, zipTruncated: Boolean): OfficeDoc.Spreadsheet {
         val sheets = ArrayList<OfficeSheet>()
         var truncated = zipTruncated
 
@@ -1167,7 +1195,7 @@ object Office {
                 when (tag) {
                     "table" -> {
                         inTable = true
-                        sheetName = attributes.attr("name").orEmpty().ifBlank { "Hoja ${sheets.size + 1}" }
+                        sheetName = attributes.attr("name").orEmpty().ifBlank { texts.sheet(sheets.size + 1) }
                         rows.clear()
                     }
                     "table-row" -> if (inTable) {

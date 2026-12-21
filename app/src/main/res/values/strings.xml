@@ -278,6 +278,24 @@
     <string name="no_rows">The sheet contains no rows.</string>
     <string name="column_n">Column %1$d</string>
     <string name="view_full_cell">View full cell</string>
+    <string name="shelf_recovered">The shelf file was damaged. It has been restored from the last copy: the most recent change may be missing.</string>
+    <string name="shelf_lost">The shelf file was damaged and couldn\'t be restored. Your notes and files haven\'t been touched: add your folders and books again.</string>
+    <string name="shelf_save_failed">The shelf and reading position couldn\'t be saved. Check whether there\'s space left on the device.</string>
+    <string name="notes_recovered">This book\'s notes were damaged and have been restored from the last copy: the most recent change may be missing.</string>
+    <string name="notes_lost">This book\'s notes were damaged and couldn\'t be restored.</string>
+    <string name="notes_save_failed">The notes couldn\'t be saved. Check whether there\'s space left on the device.</string>
+    <string name="no_space">The file couldn\'t be saved. Check whether there\'s space left on the device.</string>
+    <string name="scan_unavailable">“%1$s” isn\'t available right now. Your books are still on the shelf.</string>
+    <string name="scan_incomplete">some subfolders couldn\'t be read</string>
+    <string name="remove_folder_q">Remove “%1$s”?</string>
+    <string name="remove_folder">Remove folder</string>
+    <string name="pdf_page_damaged">Page %1$d is damaged and can\'t be shown.</string>
+    <string name="columns_cut_notice">Very wide table: showing the first %1$d of %2$d columns.</string>
+    <string name="slide_n">Slide %1$d</string>
+    <string name="sheet_n">Sheet %1$d</string>
+    <string name="slide_no_text">(No text)</string>
+    <string name="cell_true">TRUE</string>
+    <string name="cell_false">FALSE</string>
     <string name="quoted">“%1$s”</string>
     <string name="percent">%1$d%%</string>
     <plurals name="scan_new">
@@ -291,5 +309,9 @@
     <plurals name="notes_count">
         <item quantity="one">%1$d note</item>
         <item quantity="other">%1$d notes</item>
+    </plurals>
+    <plurals name="remove_folder_detail">
+        <item quantity="one">%1$d book leaves the shelf. The file isn\'t deleted and, if you add the folder again, you\'ll pick up where you left off.</item>
+        <item quantity="other">%1$d books leave the shelf. The files aren\'t deleted and, if you add the folder again, you\'ll pick up where you left off.</item>
     </plurals>
 </resources>

@@ -1,11 +1,17 @@
 package com.visor.archivos.core
 
 /** Datos tabulares: la primera fila se trata como cabecera. */
-class Table(val header: List<String>, val rows: List<List<String>>) {
+class Table(val header: List<String>, val rows: List<List<String>>, totalColumns: Int = 0) {
     val columns: Int = maxOf(header.size, rows.maxOfOrNull { it.size } ?: 0)
+
+    /** Columnas del archivo; más que [columns] si se han dejado fuera las que no se pueden dibujar. */
+    val totalColumns: Int = maxOf(columns, totalColumns)
 }
 
 object Csv {
+    /** Todas las celdas de una fila se dibujan a la vez: con cientos de miles, la app se bloqueaba. */
+    const val MAX_COLUMNS = 256
+
     private val extensions = setOf("csv", "tsv", "tab")
     private val candidates = charArrayOf(',', ';', '\t', '|')
 
@@ -33,11 +39,14 @@ object Csv {
     fun parse(text: String, delimiter: Char = detectDelimiter(text)): Table {
         val rows = ArrayList<List<String>>()
         var row = ArrayList<String>()
+        var column = 0
+        var widest = 0
         val cell = StringBuilder()
         var quoted = false
         var i = 0
         fun endCell() {
-            row.add(cell.toString())
+            if (column < MAX_COLUMNS) row.add(cell.toString())
+            column++
             cell.setLength(0)
         }
         fun endRow() {
@@ -45,6 +54,8 @@ object Csv {
             // Las líneas en blanco no son filas
             if (row.size > 1 || row[0].isNotEmpty()) rows.add(row)
             row = ArrayList()
+            widest = maxOf(widest, column)
+            column = 0
         }
         while (i < text.length) {
             val c = text[i]
@@ -60,6 +71,6 @@ object Csv {
             i++
         }
         if (cell.isNotEmpty() || row.isNotEmpty()) endRow()
-        return Table(rows.firstOrNull().orEmpty(), rows.drop(1))
+        return Table(rows.firstOrNull().orEmpty(), rows.drop(1), widest)
     }
 }

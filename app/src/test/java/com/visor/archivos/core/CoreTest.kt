@@ -321,7 +321,7 @@ class OfficeTest {
                 </w:tbl>
               </w:body>
             </w:document>"""
-        val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream()) as OfficeDoc.Document
+        val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream(), OfficeTextsTest.es) as OfficeDoc.Document
         assertEquals(OfficeFormat.DOCX, parsed.format)
         assertTrue("# Resumen" in parsed.markdown)
         assertTrue("Texto **en negrita** y *cursiva*" in parsed.markdown)
@@ -352,7 +352,7 @@ class OfficeTest {
             "xl/worksheets/sheet1.xml" to sheet1,
             "xl/worksheets/sheet2.xml" to sheet2,
         )
-        val parsed = Office.parse(data.inputStream()) as OfficeDoc.Spreadsheet
+        val parsed = Office.parse(data.inputStream(), OfficeTextsTest.es) as OfficeDoc.Spreadsheet
         assertEquals(OfficeFormat.XLSX, parsed.format)
         assertEquals(listOf("Ventas", "Notas"), parsed.sheets.map { it.name })
         assertEquals(listOf("Producto", "", "Fecha"), parsed.sheets[0].table.header)
@@ -379,19 +379,20 @@ class OfficeTest {
                 "ppt/slides/slide1.xml" to s1,
                 "ppt/slides/slide2.xml" to s2,
             ).inputStream(),
+            OfficeTextsTest.es,
         ) as OfficeDoc.Document
         assertEquals(OfficeFormat.PPTX, parsed.format)
         assertTrue(parsed.markdown.indexOf("### Portada") < parsed.markdown.indexOf("Segunda en orden"))
     }
 
     @Test fun `numeros de excel como en formato general`() {
-        assertEquals("67,29", Office.formatGeneralNumber("67.29000000000001"))
-        assertEquals("10", Office.formatGeneralNumber("10"))
-        assertEquals("0,1", Office.formatGeneralNumber("0.1"))
-        assertEquals("-1234,5", Office.formatGeneralNumber("-1234.5"))
-        assertEquals("0", Office.formatGeneralNumber("0"))
-        assertEquals("1E+20", Office.formatGeneralNumber("1E+20"))
-        assertEquals("texto", Office.formatGeneralNumber("texto"))
+        assertEquals("67,29", Office.formatGeneralNumber("67.29000000000001", ','))
+        assertEquals("10", Office.formatGeneralNumber("10", ','))
+        assertEquals("0,1", Office.formatGeneralNumber("0.1", ','))
+        assertEquals("-1234,5", Office.formatGeneralNumber("-1234.5", ','))
+        assertEquals("0", Office.formatGeneralNumber("0", ','))
+        assertEquals("1E+20", Office.formatGeneralNumber("1E+20", ','))
+        assertEquals("texto", Office.formatGeneralNumber("texto", ','))
     }
 
     @Test fun `docx con listas definidas en el estilo`() {
@@ -412,7 +413,7 @@ class OfficeTest {
                 <w:p><w:pPr><w:pStyle w:val="SinLista"/></w:pPr><w:r><w:t>Estilo sin lista</w:t></w:r></w:p>
               </w:body>
             </w:document>"""
-        val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream()) as OfficeDoc.Document
+        val parsed = Office.parse(zipBytes("word/styles.xml" to styles, "word/document.xml" to doc).inputStream(), OfficeTextsTest.es) as OfficeDoc.Document
         assertTrue(parsed.markdown, "- Uno\n  - Anidado\n- Heredado" in parsed.markdown)
         assertTrue(parsed.markdown, "- Sin vineta" !in parsed.markdown)
         assertTrue(parsed.markdown, "Sin vineta" in parsed.markdown)
@@ -434,7 +435,7 @@ class OfficeTest {
                 <a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:t>Con vineta propia</a:t></a:r></a:p>
               </p:txBody></p:sp>
             </p:spTree></p:cSld></p:sld>"""
-        val parsed = Office.parse(zipBytes("ppt/presentation.xml" to "<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"/>", "ppt/slides/slide1.xml" to slide).inputStream()) as OfficeDoc.Document
+        val parsed = Office.parse(zipBytes("ppt/presentation.xml" to "<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"/>", "ppt/slides/slide1.xml" to slide).inputStream(), OfficeTextsTest.es) as OfficeDoc.Document
         val md = parsed.markdown
         assertTrue(md, "- Principal\n  - Segundo nivel" in md)
         assertTrue(md, "- Sin vineta" !in md && "Sin vineta" in md)
@@ -445,7 +446,7 @@ class OfficeTest {
     @Test fun `odt ods y odp con repeticiones y cifrado`() {
         val odtContent = """<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
             <office:body><office:text><text:h text:outline-level="1">Acta</text:h><text:p>Hola<text:s text:c="2"/>mundo</text:p></office:text></office:body></office:document-content>"""
-        val odt = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.text", "content.xml" to odtContent).inputStream()) as OfficeDoc.Document
+        val odt = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.text", "content.xml" to odtContent).inputStream(), OfficeTextsTest.es) as OfficeDoc.Document
         assertEquals(OfficeFormat.ODT, odt.format)
         assertEquals("# Acta\n\nHola  mundo", odt.markdown)
 
@@ -454,14 +455,14 @@ class OfficeTest {
               <table:table-row><table:table-cell><text:p>Col1</text:p></table:table-cell><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Col4</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row>
               <table:table-row table:number-rows-repeated="100000"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>
             </table:table></office:spreadsheet></office:body></office:document-content>"""
-        val ods = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.spreadsheet", "content.xml" to odsContent).inputStream()) as OfficeDoc.Spreadsheet
+        val ods = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.spreadsheet", "content.xml" to odsContent).inputStream(), OfficeTextsTest.es) as OfficeDoc.Spreadsheet
         assertEquals(OfficeFormat.ODS, ods.format)
         assertEquals(listOf("Col1", "", "", "Col4"), ods.sheets.single().table.header)
         assertTrue(ods.sheets.single().table.rows.isEmpty())
 
         val odpContent = """<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
             <office:body><office:presentation><draw:page draw:name="Intro"><draw:frame><draw:text-box><text:p>Bienvenida</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>"""
-        val odp = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.presentation", "content.xml" to odpContent).inputStream()) as OfficeDoc.Document
+        val odp = Office.parse(zipBytes("mimetype" to "application/vnd.oasis.opendocument.presentation", "content.xml" to odpContent).inputStream(), OfficeTextsTest.es) as OfficeDoc.Document
         assertEquals(OfficeFormat.ODP, odp.format)
         assertTrue("## Diapositiva 1 — Intro" in odp.markdown && "Bienvenida" in odp.markdown)
 
@@ -470,7 +471,7 @@ class OfficeTest {
             "META-INF/manifest.xml" to "<manifest><file-entry><encryption-data/></file-entry></manifest>",
             "content.xml" to "cifrado",
         )
-        val err = runCatching { Office.parse(encrypted.inputStream()) }.exceptionOrNull()
+        val err = runCatching { Office.parse(encrypted.inputStream(), OfficeTextsTest.es) }.exceptionOrNull()
         assertTrue(err is OfficeException && err.protectedByPassword)
     }
 }

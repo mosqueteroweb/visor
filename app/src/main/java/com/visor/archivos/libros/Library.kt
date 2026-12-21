@@ -15,10 +15,12 @@ import com.visor.archivos.core.EpubException
 import com.visor.archivos.core.EpubFile
 import com.visor.archivos.core.EpubMeta
 import com.visor.archivos.core.EpubScanner
+import com.visor.archivos.core.SafeFile
 import com.visor.archivos.core.Streams
 import com.visor.archivos.core.TooLargeException
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,8 +35,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Libro de la estantería.
@@ -81,7 +81,15 @@ object Library {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages
 
-    private val dataFile get() = File(app.filesDir, "biblioteca.json")
+    /** Aviso importante que espera a que haya una pantalla para enseñarlo (datos dañados o sin guardar). */
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    /** Punto de lectura de los libros que han salido de la estantería, por si vuelven. */
+    private val positions = MutableStateFlow<Map<String, Position>>(emptyMap())
+
+    private val store by lazy { SafeFile(File(app.filesDir, "biblioteca.json")) }
+    private var saveFailed = false
     private val copiesDir get() = File(app.filesDir, "libros").apply { mkdirs() }
     private val coversDir get() = File(app.filesDir, "portadas").apply { mkdirs() }
     private val readingDir get() = File(app.cacheDir, "lectura").apply { mkdirs() }
@@ -91,7 +99,12 @@ object Library {
         if (::app.isInitialized) return
         app = context.applicationContext
         Notes.init(app)
-        runCatching { load() }.onSuccess { scope.launch { runCatching { deleteOrphans() } } }
+        val readable = load()
+        scope.launch { runCatching { if (readable) deleteOrphans() else rescueCopies() } }
+    }
+
+    fun noticeShown() {
+        _notice.value = null
     }
 
     fun get(id: String): Book? = _books.value.firstOrNull { it.id == id }
@@ -205,6 +218,7 @@ object Library {
     fun remove(id: String): Book? {
         val book = get(id) ?: return null
         synchronized(removed) { removed[id] = book }
+        positions.update { ShelfRules.remember(it, listOf(book)) }
         _books.update { list -> list.filterNot { it.id == id } }
         if (book.folder != null) {
             _folders.update { list -> list.map { if (it.uri == book.folder) it.copy(excluded = it.excluded + book.uri) else it } }
@@ -228,6 +242,19 @@ object Library {
         deleteFiles(book)
     }
 
+    /** Con la estantería perdida, vuelve a poner en ella los libros guardados dentro de la app. */
+    private suspend fun rescueCopies() {
+        copiesDir.listFiles { f -> f.extension == "epub" && !f.name.startsWith("entrando-") }.orEmpty().forEach { file ->
+            runCatching {
+                val meta = EpubFile.open(file).use { it.meta() }
+                addLock.withLock {
+                    val id = file.nameWithoutExtension
+                    if (get(id) == null) append(newBook(id, Uri.fromFile(file).toString(), meta, file.length(), null, true, null))
+                }
+            }
+        }
+    }
+
     /** Borra copias y portadas que ya no pertenecen a ningún libro (p. ej. si la app se cerró antes de confirmar). */
     private fun deleteOrphans() {
         val keep = _books.value.flatMap { b -> listOfNotNull(b.cover, if (b.copy) Uri.parse(b.uri).path else null) }.toHashSet()
@@ -237,9 +264,13 @@ object Library {
             .forEach { if (it.absolutePath !in keep && it.lastModified() < old) it.delete() }
     }
 
-    /** Quita la carpeta y todos sus libros de la estantería (los archivos se quedan donde están). */
+    /**
+     * Quita la carpeta y todos sus libros de la estantería (los archivos se quedan donde están).
+     * Se recuerda por dónde se iba en cada uno, por si se vuelve a añadir.
+     */
     fun removeFolder(uri: String) {
         val gone = _books.value.filter { it.folder == uri }
+        positions.update { ShelfRules.remember(it, gone) }
         gone.forEach(::deleteFiles)
         _books.update { list -> list.filterNot { it.folder == uri } }
         _folders.update { list -> list.filterNot { it.uri == uri } }
@@ -279,7 +310,21 @@ object Library {
         val tree = Uri.parse(folder.uri)
         _scan.value = ScanState(folder.name, 0, 0)
         try {
-            val found = listEpubs(tree)
+            val listing = listEpubs(tree)
+            if (listing == null) {
+                _messages.tryEmit(text(R.string.scan_unavailable, folder.name))
+                return@withLock
+            }
+            val found = listing.items
+            // Antes de añadir: un libro cambiado de sitio sale con la dirección vieja y entra con la nueva
+            val gone = ShelfRules.gone(_books.value, folder.uri, found.map { it.uri.toString() }.toHashSet(), listing.complete)
+            if (gone.isNotEmpty()) {
+                positions.update { ShelfRules.remember(it, gone) }
+                gone.forEach(::deleteFiles)
+                val ids = gone.map { it.id }.toHashSet()
+                _books.update { list -> list.filterNot { it.id in ids } }
+                save()
+            }
             var added = 0
             var drm = 0
             var failed = 0
@@ -304,21 +349,13 @@ object Library {
                     failed++
                 }
             }
-            // Los libros que ya no están en la carpeta salen de la estantería
-            val present = found.map { it.uri.toString() }.toHashSet()
-            val gone = _books.value.filter { it.folder == folder.uri && it.uri !in present }
-            if (gone.isNotEmpty()) {
-                gone.forEach(::deleteFiles)
-                val ids = gone.map { it.id }.toHashSet()
-                _books.update { list -> list.filterNot { it.id in ids } }
-                save()
-            }
             val parts = buildList {
                 val res = Lang.strings(app).resources
                 add(if (added == 0) text(R.string.scan_no_new) else res.getQuantityString(R.plurals.scan_new, added, added))
                 if (drm > 0) add(text(R.string.scan_drm, drm))
                 if (failed > 0) add(text(R.string.scan_failed, failed))
                 if (gone.isNotEmpty()) add(text(R.string.scan_gone, gone.size))
+                if (!listing.complete) add(text(R.string.scan_incomplete))
             }
             _messages.tryEmit(text(R.string.scan_result, folder.name, parts.joinToString(", ")))
         } catch (e: SecurityException) {
@@ -332,9 +369,25 @@ object Library {
 
     private class Found(val uri: Uri, val name: String, val size: Long)
 
-    /** Todos los .epub de la carpeta y sus subcarpetas (salvo las ocultas). */
-    private fun listEpubs(tree: Uri): List<Found> {
+    /** [complete]: se han podido leer todas las subcarpetas. */
+    private class Listing(val items: List<Found>, val complete: Boolean)
+
+    /** ¿Está ahí la carpeta? Puede faltar un rato: tarjeta sin montar, disco USB, nube sin conexión. */
+    private fun isAvailable(tree: Uri): Boolean = try {
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        app.contentResolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            ?.use { it.moveToFirst() } == true
+    } catch (e: SecurityException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Todos los .epub de la carpeta y sus subcarpetas (salvo las ocultas); null si no está disponible. */
+    private fun listEpubs(tree: Uri): Listing? {
+        if (!isAvailable(tree)) return null
         val out = ArrayList<Found>()
+        var complete = true
         val pending = ArrayDeque<Pair<String, Int>>()
         pending.add(DocumentsContract.getTreeDocumentId(tree) to 0)
         val columns = arrayOf(
@@ -346,7 +399,14 @@ object Library {
         while (pending.isNotEmpty()) {
             val (docId, depth) = pending.removeFirst()
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
-            app.contentResolver.query(children, columns, null, null, null)?.use { c ->
+            val cursor = app.contentResolver.query(children, columns, null, null, null)
+            if (cursor == null) complete = false
+            cursor?.use { c ->
+                // Los almacenes en la nube entregan primero lo que tienen y siguen cargando
+                val extras = c.extras
+                if (extras != null && (extras.getBoolean(DocumentsContract.EXTRA_LOADING) || extras.getString(DocumentsContract.EXTRA_ERROR) != null)) {
+                    complete = false
+                }
                 while (c.moveToNext()) {
                     val id = c.getString(0) ?: continue
                     val name = c.getString(1).orEmpty()
@@ -360,7 +420,8 @@ object Library {
                 }
             }
         }
-        return out
+        // Pudo desaparecer mientras se leía
+        return if (isAvailable(tree)) Listing(out, complete) else null
     }
 
     private fun readMeta(uri: Uri): EpubMeta = try {
@@ -399,10 +460,11 @@ object Library {
             folder = folder,
             copy = copy,
             addedAt = System.currentTimeMillis(),
-        )
+        ).let { ShelfRules.resume(it, positions.value) }
 
     private fun append(book: Book) {
         _books.update { it + book }
+        positions.update { it - Notes.keyFor(book) }
         save()
     }
 
@@ -456,63 +518,30 @@ object Library {
     private fun hash(text: String): String =
         MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
 
+    /** Si no se puede escribir (sin espacio), la app sigue y lo avisa: se reintenta en el siguiente cambio. */
     private fun save() = synchronized(saveLock) {
-        val root = JSONObject()
-            .put("books", JSONArray().apply { _books.value.forEach { put(it.toJson()) } })
-            .put(
-                "folders",
-                JSONArray().apply {
-                    _folders.value.forEach { f ->
-                        put(JSONObject().put("uri", f.uri).put("name", f.name).put("excluded", JSONArray(f.excluded.toList())))
-                    }
-                },
-            )
-        val temp = File(app.filesDir, "biblioteca.json.tmp")
-        temp.writeText(root.toString())
-        temp.renameTo(dataFile)
-    }
-
-    private fun load() {
-        if (!dataFile.exists()) return
-        val root = JSONObject(dataFile.readText())
-        val books = root.optJSONArray("books") ?: JSONArray()
-        _books.value = (0 until books.length()).mapNotNull { runCatching { bookOf(books.getJSONObject(it)) }.getOrNull() }
-        val folders = root.optJSONArray("folders") ?: JSONArray()
-        _folders.value = (0 until folders.length()).map { i ->
-            val o = folders.getJSONObject(i)
-            val excluded = o.optJSONArray("excluded") ?: JSONArray()
-            Folder(o.getString("uri"), o.optString("name", "Carpeta"), (0 until excluded.length()).map { excluded.getString(it) }.toSet())
+        try {
+            store.write(ShelfData(_books.value, _folders.value, positions.value).toJson())
+            saveFailed = false
+        } catch (e: IOException) {
+            if (!saveFailed) _notice.value = text(R.string.shelf_save_failed)
+            saveFailed = true
         }
     }
 
-    private fun Book.toJson() = JSONObject()
-        .put("id", id)
-        .put("uri", uri)
-        .put("title", title)
-        .put("author", author.orEmpty())
-        .put("cover", cover.orEmpty())
-        .put("size", size)
-        .put("folder", folder.orEmpty())
-        .put("copy", copy)
-        .put("chapter", chapter)
-        .put("fraction", fraction.toDouble())
-        .put("progress", progress.toDouble())
-        .put("added", addedAt)
-        .put("opened", openedAt)
-
-    private fun bookOf(o: JSONObject) = Book(
-        id = o.getString("id"),
-        uri = o.getString("uri"),
-        title = o.getString("title"),
-        author = o.optString("author").ifEmpty { null },
-        cover = o.optString("cover").ifEmpty { null },
-        size = o.optLong("size", -1),
-        folder = o.optString("folder").ifEmpty { null },
-        copy = o.optBoolean("copy"),
-        chapter = o.optInt("chapter"),
-        fraction = o.optDouble("fraction", 0.0).toFloat(),
-        progress = o.optDouble("progress", 0.0).toFloat(),
-        addedAt = o.optLong("added"),
-        openedAt = o.optLong("opened"),
-    )
+    /** Devuelve false si había una estantería y no se ha podido leer ni la copia. */
+    private fun load(): Boolean {
+        val read = store.read(ShelfData::parse)
+        read.value?.let {
+            _books.value = it.books
+            _folders.value = it.folders
+            positions.value = it.positions
+        }
+        when (read.state) {
+            SafeFile.State.RECOVERED -> _notice.value = text(R.string.shelf_recovered)
+            SafeFile.State.LOST -> _notice.value = text(R.string.shelf_lost)
+            else -> Unit
+        }
+        return read.state != SafeFile.State.LOST
+    }
 }

@@ -61,6 +61,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import android.app.Activity
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Box as MenuBox
@@ -121,6 +123,16 @@ private fun HomeScreen() {
     var showAuthorship by remember { mutableStateOf(false) }
     if (showAuthorship) AuthorshipDialog { showAuthorship = false }
     LaunchedEffect(Unit) { Library.messages.collect { snackbar.showSnackbar(it) } }
+    // Lo que se vació antes de cerrar la app ya no se puede deshacer
+    LaunchedEffect(Unit) { store.forgetCleared() }
+    val notice by Library.notice.collectAsState()
+    notice?.let { text ->
+        AlertDialog(
+            onDismissRequest = Library::noticeShown,
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = Library::noticeShown) { Text(stringResource(R.string.got_it)) } },
+        )
+    }
     // Al volver del visor la lista puede haber cambiado
     LifecycleResumeEffect(Unit) {
         recents = store.list()
@@ -144,7 +156,8 @@ private fun HomeScreen() {
                     actions = {
                         if (tab == 0 && recents.isNotEmpty()) {
                             TextButton(onClick = {
-                                // La lista se oculta ya, pero solo se borra de verdad si no se deshace
+                                // Se borra ya: si se cierra la app con el aviso a la vista, borrado queda
+                                store.clear()
                                 recents = emptyList()
                                 scope.launch {
                                     val result = snackbar.showSnackbar(
@@ -152,7 +165,12 @@ private fun HomeScreen() {
                                         actionLabel = context.getString(R.string.undo),
                                         duration = SnackbarDuration.Long,
                                     )
-                                    if (result == SnackbarResult.ActionPerformed) recents = store.list() else store.clear()
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        store.undoClear()
+                                        recents = store.list()
+                                    } else {
+                                        store.forgetCleared()
+                                    }
                                 }
                             }) { Text(stringResource(R.string.action_clear)) }
                         }

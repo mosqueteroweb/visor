@@ -2,11 +2,13 @@ package com.visor.archivos.libros
 
 import androidx.compose.ui.res.stringResource
 import com.visor.archivos.R
+import com.visor.archivos.core.SafeFile
 import com.visor.archivos.ui.Lang
 
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -92,8 +95,8 @@ object Notes {
     fun init(context: Context) {
         if (::dir.isInitialized) return
         dir = File(context.applicationContext.filesDir, "notas").apply { mkdirs() }
-        _counts.value = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().associate { f ->
-            f.nameWithoutExtension to (runCatching { JSONArray(f.readText()).length() }.getOrNull() ?: 0)
+        _counts.value = dir.listFiles().orEmpty().map { File(dir, it.name.substringBefore(".json") + ".json") }.distinct().associate { f ->
+            f.nameWithoutExtension to (SafeFile(f).peek { JSONArray(it).length() } ?: 0)
         }.filterValues { it > 0 }
     }
 
@@ -104,24 +107,43 @@ object Notes {
 
     fun count(book: Book): Int = _counts.value[keyFor(book)] ?: 0
 
-    fun load(book: Book): List<Note> = synchronized(lock) {
-        val file = File(dir, keyFor(book) + ".json")
-        if (!file.exists()) return emptyList()
-        val array = runCatching { JSONArray(file.readText()) }.getOrNull() ?: return emptyList()
-        (0 until array.length()).mapNotNull { runCatching { noteOf(array.getJSONObject(it)) }.getOrNull() }.sortedWith(order)
+    /** Notas leídas y en qué estado estaba su archivo. */
+    class Loaded(val notes: List<Note>, val state: SafeFile.State)
+
+    private fun store(book: Book) = SafeFile(File(dir, keyFor(book) + ".json"))
+
+    fun load(book: Book): Loaded = synchronized(lock) {
+        val read = store(book).read { text ->
+            val array = JSONArray(text)
+            (0 until array.length()).mapNotNull { runCatching { noteOf(array.getJSONObject(it)) }.getOrNull() }.sortedWith(order)
+        }
+        Loaded(read.value.orEmpty(), read.state)
     }
 
-    fun save(book: Book, notes: List<Note>) = synchronized(lock) {
+    /** Avisa si el archivo de notas estaba dañado. */
+    fun tellDamage(context: Context, loaded: Loaded) {
+        val message = when (loaded.state) {
+            SafeFile.State.RECOVERED -> R.string.notes_recovered
+            SafeFile.State.LOST -> R.string.notes_lost
+            else -> return
+        }
+        Toast.makeText(context, context.getString(message), Toast.LENGTH_LONG).show()
+    }
+
+    /** Devuelve false si no se han podido guardar (sin espacio). */
+    fun save(book: Book, notes: List<Note>): Boolean = synchronized(lock) {
         val key = keyFor(book)
-        val file = File(dir, "$key.json")
         if (notes.isEmpty()) {
-            file.delete()
+            store(book).delete()
         } else {
-            val temp = File(dir, "$key.json.tmp")
-            temp.writeText(JSONArray().apply { notes.forEach { put(it.toJson()) } }.toString())
-            temp.renameTo(file)
+            try {
+                store(book).write(JSONArray().apply { notes.forEach { put(it.toJson()) } }.toString())
+            } catch (e: IOException) {
+                return false
+            }
         }
         _counts.update { if (notes.isEmpty()) it - key else it + (key to notes.size) }
+        true
     }
 
     val order = compareBy<Note>({ it.chapter }, { it.start })
@@ -188,7 +210,12 @@ object Notes {
         val text = markdown(book, notes, labels)
         val shared = File(context.cacheDir, "compartido").apply { mkdirs() }
         val file = File(shared, fileName(book, labels))
-        file.writeText(text)
+        try {
+            file.writeText(text)
+        } catch (e: IOException) {
+            Toast.makeText(context, context.getString(R.string.no_space), Toast.LENGTH_LONG).show()
+            return
+        }
         val uri = FileProvider.getUriForFile(context, context.packageName + ".archivos", file)
         val intent = Intent(Intent.ACTION_SEND)
             .setType("text/markdown")

@@ -152,7 +152,11 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
                     BookCard(
                         book,
                         notes,
-                        onExportNotes = { Notes.share(context, book, Notes.load(book)) },
+                        onExportNotes = {
+                            val loaded = Notes.load(book)
+                            Notes.tellDamage(context, loaded)
+                            if (loaded.notes.isNotEmpty()) Notes.share(context, book, loaded.notes)
+                        },
                         onOpen = { ReaderActivity.start(context, book.id) },
                         onRemove = { Library.remove(book.id)?.let(onRemoved) },
                     )
@@ -240,7 +244,29 @@ fun ShelfActions(ui: ShelfUi) {
 @Composable
 private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
     val books by Library.books.collectAsState()
-    LaunchedEffect(folders.isEmpty()) { if (folders.isEmpty()) onDismiss() }
+    // Sin carpetas esta ventana desaparece: hay que cerrarla ya, o volvería sola al añadir otra
+    fun remove(folder: Folder) {
+        if (folders.size <= 1) onDismiss()
+        Library.removeFolder(folder.uri)
+    }
+    // Salen varios libros de golpe: se pregunta antes
+    var removing by remember { mutableStateOf<Folder?>(null) }
+    removing?.let { folder ->
+        val count = books.count { it.folder == folder.uri }
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text(stringResource(R.string.remove_folder_q, folder.name)) },
+            text = { Text(pluralStringResource(R.plurals.remove_folder_detail, count, count)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    removing = null
+                    remove(folder)
+                }) { Text(stringResource(R.string.remove_folder)) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.folders)) },
@@ -263,7 +289,7 @@ private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        IconButton(onClick = { Library.removeFolder(folder.uri) }) { Icon(Icons.Filled.Close, stringResource(R.string.remove_item, folder.name)) }
+                        IconButton(onClick = { if (books.any { it.folder == folder.uri }) removing = folder else remove(folder) }) { Icon(Icons.Filled.Close, stringResource(R.string.remove_item, folder.name)) }
                     }
                 }
             }

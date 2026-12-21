@@ -86,8 +86,11 @@ object Epub {
         val tags = MiniXml.tags(text)
         val out = ArrayList<TocEntry>()
 
-        fun closingIndex(from: Int, name: String) =
-            (from + 1 until tags.size).firstOrNull { tags[it].name == name && tags[it].closing }
+        // El siguiente cierre de cada etiqueta de texto, calculado de una vez y no buscando desde cada apertura
+        val closer = if (isNav) "a" else "text"
+        val nextClose = IntArray(tags.size + 1) { -1 }
+        for (k in tags.indices.reversed()) nextClose[k] = if (tags[k].name == closer && tags[k].closing) k else nextClose[k + 1]
+        fun closingIndex(from: Int) = nextClose[from + 1].takeIf { it >= 0 }
 
         if (isNav) {
             val navs = tags.indices.filter { tags[it].name == "nav" && !tags[it].closing }
@@ -108,7 +111,7 @@ object Epub {
                     }
                     "ol", "ul" -> if (t.closing) lists-- else lists++
                     "a" -> if (!t.closing) {
-                        val close = closingIndex(i, "a")
+                        val close = closingIndex(i)
                         val href = t.attr("href")
                         if (close != null) {
                             val title = MiniXml.innerText(text, t.end, tags[close].start)
@@ -133,7 +136,7 @@ object Epub {
                         label = null
                     }
                     "text" -> if (!t.closing) {
-                        val close = closingIndex(i, "text")
+                        val close = closingIndex(i)
                         if (close != null) {
                             label = MiniXml.innerText(text, t.end, tags[close].start)
                             i = close
@@ -266,15 +269,15 @@ object EpubScanner {
         val opfs = HashMap<String, String>()
         open().use { raw ->
             val zip = ZipInputStream(raw.buffered())
+            var root: String? = null
             while (true) {
                 val name = zip.nextEntry?.name ?: break
                 when {
-                    name.equals(Epub.CONTAINER, ignoreCase = true) -> container = readText(zip)
+                    name.equals(Epub.CONTAINER, ignoreCase = true) -> container = readText(zip).also { root = Epub.rootfile(it) }
                     name.equals("META-INF/encryption.xml", ignoreCase = true) -> encryption = readText(zip)
                     name.equals("META-INF/rights.xml", ignoreCase = true) -> rights = true
                     name.endsWith(".opf", ignoreCase = true) -> opfs[name] = readText(zip)
                 }
-                val root = container?.let(Epub::rootfile)
                 if (root != null && opfs.keys.any { it.equals(root, ignoreCase = true) }) break
             }
         }

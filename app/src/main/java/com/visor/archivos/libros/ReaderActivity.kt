@@ -182,6 +182,9 @@ private const val SCROLL_IDLE_MS = 600L
 private const val NOTE_ITEM = 0x6e6f7461
 private val htmlExtensions = setOf("html", "htm", "xhtml")
 
+/** La app necesita JavaScript para paginar, pero el del libro no se ejecuta nunca, ni sus formularios. */
+private val bookPolicy = mapOf("Content-Security-Policy" to "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'")
+
 /** Únicos enlaces externos que un libro puede ofrecer; nada de llamadas ni enlaces a otras apps. */
 private val externalSchemes = setOf("http", "https", "mailto")
 
@@ -528,7 +531,6 @@ private class ReaderWebView(context: Context) : WebView(context) {
 /** Estado de la lectura y puente entre el WebView y el libro. */
 private class ReaderController(private val context: Context, val epub: EpubFile, startChapter: Int, startFraction: Float) {
     val spine = epub.pkg.spine
-    private val spineSet = spine.toHashSet()
     var chapter by mutableIntStateOf(startChapter.coerceIn(0, spine.lastIndex))
         private set
 
@@ -824,16 +826,16 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         val entry = epub.entry(path) ?: return empty(404, "Not Found")
         val ext = path.substringAfterLast('.', "").lowercase()
         return try {
-            if (ext in htmlExtensions || path in spineSet) {
+            // Los enlaces no distinguen mayúsculas: un capítulo lo es también con su ruta mal escrita
+            if (ext in htmlExtensions || indexOf(path) >= 0) {
                 // Un capítulo desmesurado (bomba de compresión) no se carga: agotaría la memoria
                 val source = epub.text(path)
                     ?: "<html><head></head><body><p>${TextUtils.htmlEncode(context.getString(R.string.chapter_too_large))}</p></body></html>"
                 val html = decorate(path, source)
-                // La app necesita JavaScript para paginar, pero el del libro no se ejecuta nunca
-                val headers = mapOf("Content-Security-Policy" to "script-src 'none'; object-src 'none'; frame-src 'none'")
-                WebResourceResponse("text/html", "utf-8", 200, "OK", headers, ByteArrayInputStream(html.toByteArray()))
+                WebResourceResponse("text/html", "utf-8", 200, "OK", bookPolicy, ByteArrayInputStream(html.toByteArray()))
             } else {
-                WebResourceResponse(mimeFor(ext), null, epub.open(entry))
+                // La misma política en todo lo demás: un SVG o un XML del libro también pueden llevar código
+                WebResourceResponse(mimeFor(ext), null, 200, "OK", bookPolicy, epub.open(entry))
             }
         } catch (e: Throwable) {
             empty(500, "Error")
@@ -1056,7 +1058,9 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
     var volumeKeys by remember { mutableStateOf(prefs.volumeKeys) }
     var showHint by remember { mutableStateOf(!prefs.hintSeen) }
     var seeking by remember { mutableStateOf<Float?>(null) }
-    var notes by remember { mutableStateOf(Notes.load(book)) }
+    val loadedNotes = remember { Notes.load(book) }
+    LaunchedEffect(loadedNotes) { Notes.tellDamage(context, loadedNotes) }
+    var notes by remember { mutableStateOf(loadedNotes.notes) }
     var noteDraft by remember { mutableStateOf<NoteDraft?>(null) }
     var showNotes by remember { mutableStateOf(false) }
     var deletedNote by remember { mutableStateOf<Note?>(null) }
@@ -1084,10 +1088,13 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
 
     val controller = remember(epub) { ReaderController(context, epub, book.chapter, book.fraction) }
     fun save() = Library.savePosition(book.id, controller.chapter, controller.fraction, controller.progress)
-    fun storeNotes(list: List<Note>) {
+    /** Aunque no se puedan guardar, siguen en pantalla: se reintenta con el siguiente cambio. */
+    fun storeNotes(list: List<Note>): Boolean {
         notes = list.sortedWith(Notes.order)
-        Notes.save(book, notes)
+        val saved = Notes.save(book, notes)
+        if (!saved) Toast.makeText(context, context.getString(R.string.notes_save_failed), Toast.LENGTH_LONG).show()
         controller.refreshNotes()
+        return saved
     }
     val web = remember(controller) {
         controller.css = colors.css
@@ -1417,14 +1424,13 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             draft,
             onSave = { note ->
                 noteDraft = null
-                storeNotes(if (draft.isNew) notes + note else notes.map { if (it.id == note.id) note else it })
-                if (draft.isNew) Toast.makeText(context, context.getString(R.string.note_saved), Toast.LENGTH_SHORT).show()
+                val saved = storeNotes(if (draft.isNew) notes + note else notes.map { if (it.id == note.id) note else it })
+                if (saved && draft.isNew) Toast.makeText(context, context.getString(R.string.note_saved), Toast.LENGTH_SHORT).show()
             },
             onDelete = { note ->
                 noteDraft = null
                 deletedNote = note
-                storeNotes(notes.filterNot { it.id == note.id })
-                Toast.makeText(context, context.getString(R.string.note_deleted), Toast.LENGTH_SHORT).show()
+                if (storeNotes(notes.filterNot { it.id == note.id })) Toast.makeText(context, context.getString(R.string.note_deleted), Toast.LENGTH_SHORT).show()
             },
             onDismiss = { noteDraft = null },
         )

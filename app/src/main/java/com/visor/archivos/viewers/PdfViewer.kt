@@ -64,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.visor.archivos.core.Streams
 import java.io.Closeable
@@ -78,6 +79,7 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM = 4f
 private const val MAX_BITMAP_PIXELS = 16_000_000L
+private const val MIN_RATIO = 0.05f
 
 /**
  * Inversión de luminancia con rotación de matiz de 180° y contraste suavizado:
@@ -134,6 +136,9 @@ private class PdfDoc(
     /** Proporción ancho/alto de cada página; 0 mientras no se conoce. */
     val ratios = FloatArray(pageCount)
 
+    /** Páginas que el sistema no sabe dibujar: se avisa en su hueco y el resto se lee con normalidad. */
+    val broken = BooleanArray(pageCount)
+
     /** Ancho de cada página en puntos, para situar las coincidencias sobre la imagen. */
     val widths = FloatArray(pageCount)
     val cache = object : LruCache<Int, Bitmap>((Runtime.getRuntime().maxMemory() / 4).coerceAtMost(160L shl 20).toInt()) {
@@ -143,40 +148,58 @@ private class PdfDoc(
     suspend fun render(index: Int, widthPx: Int): Bitmap? = mutex.withLock {
         withContext(Dispatchers.IO) {
             if (closed) return@withContext null
-            renderer.openPage(index).use { page ->
-                val ratio = page.width.toFloat() / page.height
-                ratios[index] = ratio
-                widths[index] = page.width.toFloat()
-                var w = widthPx.coerceAtLeast(1)
-                var h = (w / ratio).toInt().coerceAtLeast(1)
-                if (w.toLong() * h > MAX_BITMAP_PIXELS) {
-                    val k = kotlin.math.sqrt(MAX_BITMAP_PIXELS.toDouble() / (w.toLong() * h))
-                    w = (w * k).toInt()
-                    h = (h * k).toInt()
-                }
-                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(android.graphics.Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                cache.put(index, bitmap)
-                bitmap
+            try {
+                draw(index, widthPx)
+            } catch (e: OutOfMemoryError) {
+                null
+            } catch (e: Exception) {
+                broken[index] = true
+                null
             }
         }
     }
 
+    private fun draw(index: Int, widthPx: Int): Bitmap? =
+        renderer.openPage(index).use { page ->
+            if (page.width <= 0 || page.height <= 0) {
+                broken[index] = true
+                return null
+            }
+            // Con tope: una página altísima no cabe en lo que la pantalla puede medir
+            val ratio = (page.width.toFloat() / page.height).coerceIn(MIN_RATIO, 1 / MIN_RATIO)
+            ratios[index] = ratio
+            widths[index] = page.width.toFloat()
+            var w = widthPx.coerceAtLeast(1)
+            var h = (w / ratio).toInt().coerceAtLeast(1)
+            if (w.toLong() * h > MAX_BITMAP_PIXELS) {
+                val k = kotlin.math.sqrt(MAX_BITMAP_PIXELS.toDouble() / (w.toLong() * h))
+                w = (w * k).toInt().coerceAtLeast(1)
+                h = (h * k).toInt().coerceAtLeast(1)
+            }
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.WHITE)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            cache.put(index, bitmap)
+            bitmap
+        }
+
     suspend fun search(index: Int, query: String): List<List<RectF>> = mutex.withLock {
         withContext(Dispatchers.IO) {
             if (closed || Build.VERSION.SDK_INT < 35) return@withContext emptyList()
-            renderer.openPage(index).use { page ->
-                widths[index] = page.width.toFloat()
-                page.searchText(query).map { it.bounds }
-            }
+            // Una página dañada no corta la búsqueda en las demás
+            runCatching {
+                renderer.openPage(index).use { page ->
+                    widths[index] = page.width.toFloat()
+                    page.searchText(query).map { it.bounds }
+                }
+            }.getOrDefault(emptyList())
         }
     }
 
     suspend fun text(index: Int): String = mutex.withLock {
         withContext(Dispatchers.IO) {
             if (closed || Build.VERSION.SDK_INT < 35) return@withContext ""
-            renderer.openPage(index).use { page -> page.textContents.joinToString("\n") { it.text } }
+            runCatching { renderer.openPage(index).use { page -> page.textContents.joinToString("\n") { it.text } } }.getOrDefault("")
         }
     }
 
@@ -383,6 +406,7 @@ private fun PdfPage(
     currentHit: Int,
 ) {
     var bitmap by remember(index) { mutableStateOf(doc.cache.get(index)) }
+    var broken by remember(index) { mutableStateOf(doc.broken[index]) }
     var ratio by remember(index) { mutableFloatStateOf(doc.ratios[index].takeIf { it > 0f } ?: fallbackRatio) }
 
     LaunchedEffect(index, widthPx) {
@@ -393,6 +417,7 @@ private fun PdfPage(
             bitmap = it
             ratio = doc.ratios[index]
         }
+        broken = doc.broken[index]
     }
 
     Box(
@@ -413,6 +438,15 @@ private fun PdfPage(
                 }
             },
     ) {
+        if (broken) {
+            Text(
+                stringResource(R.string.pdf_page_damaged, index + 1),
+                color = if (darkMode) Color(0xFFEBEBEB) else Color(0xFF303030),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
+        }
         bitmap?.let {
             Image(
                 bitmap = it.asImageBitmap(),
