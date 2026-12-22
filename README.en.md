@@ -13,6 +13,7 @@ The app is in English and Spanish. It follows the phone's language (Spanish if t
 <p align="center">
   <img src="docs/capturas/en/1.png" width="200" alt="ePub book with a note">
   <img src="docs/capturas/en/5.png" width="200" alt="Book notes">
+  <img src="docs/capturas/en/6.png" width="200" alt="Book shelf">
   <img src="docs/capturas/en/2.png" width="200" alt="Markdown">
   <img src="docs/capturas/en/3.png" width="200" alt="Code with syntax highlighting">
   <img src="docs/capturas/en/4.png" width="200" alt="Table">
@@ -37,7 +38,7 @@ The type is decided by the file's content, not its extension. The menu can force
 
 ## Shelf
 
-The “Books” tab keeps the ePubs you open and those in the folders you add (subfolders are scanned too). It shows cover and progress, and lets you remove books or folders without deleting the files. “Rescan folders” picks up new books and drops the ones that are gone; if the folder isn't available at that moment (card, USB, cloud), nothing is dropped. Visor remembers where you were in books that leave the shelf, in case they come back.
+The “Books” tab keeps the ePubs you open and those in the folders you add (subfolders are scanned too). It shows cover and progress (with a large system font, the cards get wider so titles fit), and lets you remove books or folders without deleting the files. “Rescan folders” picks up new books and drops the ones that are gone; if the folder isn't available at that moment (card, USB, cloud), nothing is dropped. Visor remembers where you were in books that leave the shelf, in case they come back.
 
 ePubs that arrive from another app without a lasting permission are copied inside Visor so they stay on the shelf; removing them deletes that copy.
 

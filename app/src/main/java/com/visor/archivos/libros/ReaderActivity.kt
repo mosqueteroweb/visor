@@ -106,6 +106,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1350,7 +1351,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             Row(Modifier.fillMaxSize()) {
                 @Composable
                 fun zone(weight: Float, text: String) = Box(Modifier.weight(weight).fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-                    Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+                    Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium.copy(hyphens = Hyphens.Auto))
                 }
                 zone(0.3f, stringResource(R.string.hint_prev))
                 zone(0.4f, stringResource(R.string.hint_center))

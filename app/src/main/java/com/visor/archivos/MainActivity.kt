@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -36,6 +38,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -67,6 +71,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Box as MenuBox
 import com.visor.archivos.ui.Lang
+import com.visor.archivos.ui.largeTextFactor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -264,6 +269,7 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onRemove: () -> Unit) 
     }
     val whenOpened = DateUtils.getRelativeTimeSpanString(recent.openedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
 
+    val factor = largeTextFactor()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -273,16 +279,24 @@ private fun RecentRow(recent: Recent, onOpen: () -> Unit, onRemove: () -> Unit) 
             .padding(start = 8.dp, top = 6.dp, bottom = 6.dp),
     ) {
         Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(color),
+            Modifier.size(44.dp * factor).clip(RoundedCornerShape(12.dp)).background(color),
             contentAlignment = Alignment.Center,
         ) {
-            Text(badge, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            // Siempre en una línea: con la letra muy grande se reduce en vez de cortarse
+            BasicText(
+                badge,
+                modifier = Modifier.padding(horizontal = 4.dp),
+                style = LocalTextStyle.current.copy(color = LocalContentColor.current, fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
+            )
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(recent.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            Text(recent.name, maxLines = if (factor > 1f) 2 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             Text(
                 listOfNotNull(sizeLabel(recent.size), whenOpened).joinToString(" · "),
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

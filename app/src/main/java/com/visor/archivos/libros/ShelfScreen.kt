@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,12 +55,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.visor.archivos.R
+import com.visor.archivos.ui.largeTextFactor
 import com.visor.archivos.viewers.CenteredMessage
 import java.io.File
 import kotlin.math.roundToInt
@@ -141,7 +145,7 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 112.dp),
+                columns = GridCells.Adaptive(minSize = 112.dp * largeTextFactor()),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -323,13 +327,14 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
+                    // Empieza por debajo del botón de opciones, para que no tape el título
                     Text(
                         book.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph),
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 40.dp, bottom = 10.dp),
                     )
                 }
                 // Opciones a la vista, además de la pulsación larga
@@ -352,30 +357,35 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
             }
             Text(
                 book.title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            val detail = listOfNotNull(book.author, progressLabel(book)).joinToString(" · ")
-            if (detail.isNotEmpty()) {
+            book.author?.let { author ->
                 Text(
-                    detail,
+                    author,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            notesLabel(notes)?.let { label ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    Icon(NoteIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
+            // Lo leído va aparte de la autoría: un nombre largo ya no lo esconde. Si no caben juntos, las notas bajan de línea
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
+                progressLabel(book)?.let { label ->
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                notesLabel(notes)?.let { label ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(NoteIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
                 }
             }
         }
