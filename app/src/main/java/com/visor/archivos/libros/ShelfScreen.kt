@@ -182,7 +182,7 @@ fun ShelfAddButton() {
     Box {
         ExtendedFloatingActionButton(
             onClick = { menu = true },
-            icon = { Icon(Icons.Filled.Add, null) },
+            icon = { Icon(Icons.Filled.Add, stringResource(R.string.add)) },
             text = { Text(stringResource(R.string.add)) },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

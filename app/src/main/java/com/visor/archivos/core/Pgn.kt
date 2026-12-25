@@ -17,7 +17,10 @@ object Pgn {
 
     /** Parte el archivo en partidas; si no hay etiquetas [Event], todo el texto es una sola partida. */
     fun games(text: String): List<PgnGame> {
-        val starts = gameStart.findAll(text).map { it.range.first }.toList()
+        // Un solo buscador: findAll crea uno por partida y en Android cada uno copia el archivo entero
+        val starts = ArrayList<Int>()
+        val matcher = gameStart.toPattern().matcher(text)
+        while (matcher.find()) starts += matcher.start()
         val chunks = if (starts.isEmpty()) {
             listOf(text)
         } else {

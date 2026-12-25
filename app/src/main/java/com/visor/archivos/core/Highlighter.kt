@@ -1,5 +1,7 @@
 package com.visor.archivos.core
 
+import java.util.regex.Matcher
+
 enum class Token { COMMENT, STRING, NUMBER, KEYWORD, KEY }
 
 /** Tramo coloreado: [start, end) sobre el texto completo. */
@@ -66,39 +68,48 @@ object Highlighter {
         Syntax.KEY_VALUE -> scan(text, keyValue, Token.COMMENT, Token.STRING, Token.KEY, Token.NUMBER, Token.KEYWORD)
         Syntax.PGN -> scan(text, pgn, Token.COMMENT, Token.STRING, Token.KEY, Token.KEYWORD, Token.NUMBER)
         Syntax.MARKUP -> scan(text, markup, Token.COMMENT, Token.KEYWORD, Token.STRING, Token.KEY)
-        Syntax.JSON -> json.findAll(text).mapNotNull { m ->
-            when {
-                m.groups[1] != null -> {
-                    val r = m.groups[1]!!.range
-                    Span(r.first, r.last + 1, if (m.groups[2] != null) Token.KEY else Token.STRING)
+        Syntax.JSON -> {
+            val out = ArrayList<Span>()
+            json.forEachMatch(text) { m ->
+                out += when {
+                    m.start(1) >= 0 -> Span(m.start(1), m.end(1), if (m.start(2) >= 0) Token.KEY else Token.STRING)
+                    m.start(3) >= 0 -> Span(m.start(), m.end(), Token.NUMBER)
+                    else -> Span(m.start(), m.end(), Token.KEYWORD)
                 }
-                m.groups[3] != null -> Span(m.range.first, m.range.last + 1, Token.NUMBER)
-                else -> Span(m.range.first, m.range.last + 1, Token.KEYWORD)
             }
-        }.toList()
+            out
+        }
+    }
+
+    /**
+     * Un único buscador para todo el texto. [Regex.findAll] crea uno por coincidencia y en Android cada uno
+     * copia el texto entero: con 200 KB llenos de etiquetas tardaba medio minuto.
+     */
+    private inline fun Regex.forEachMatch(text: String, action: (Matcher) -> Unit) {
+        val matcher = toPattern().matcher(text)
+        while (matcher.find()) action(matcher)
     }
 
     private fun scanWords(text: String, regex: Regex, isKeyword: (String) -> Boolean): List<Span> {
         val out = ArrayList<Span>()
-        for (m in regex.findAll(text)) {
+        regex.forEachMatch(text) { m ->
             val token = when {
-                m.groups[1] != null -> Token.COMMENT
-                m.groups[2] != null -> Token.STRING
-                m.groups[3] != null -> Token.NUMBER
-                isKeyword(m.value) -> Token.KEYWORD
-                else -> continue
+                m.start(1) >= 0 -> Token.COMMENT
+                m.start(2) >= 0 -> Token.STRING
+                m.start(3) >= 0 -> Token.NUMBER
+                isKeyword(text.substring(m.start(), m.end())) -> Token.KEYWORD
+                else -> null
             }
-            out += Span(m.range.first, m.range.last + 1, token)
+            if (token != null) out += Span(m.start(), m.end(), token)
         }
         return out
     }
 
     private fun scan(text: String, regex: Regex, vararg tokens: Token): List<Span> {
         val out = ArrayList<Span>()
-        for (m in regex.findAll(text)) {
-            val index = tokens.indices.firstOrNull { m.groups[it + 1] != null } ?: continue
-            val r = m.groups[index + 1]!!.range
-            if (!r.isEmpty()) out += Span(r.first, r.last + 1, tokens[index])
+        regex.forEachMatch(text) { m ->
+            val index = tokens.indices.firstOrNull { m.start(it + 1) >= 0 }
+            if (index != null && m.end(index + 1) > m.start(index + 1)) out += Span(m.start(index + 1), m.end(index + 1), tokens[index])
         }
         return out
     }

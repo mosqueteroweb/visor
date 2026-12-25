@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -82,6 +83,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.visor.archivos.core.FileKind
 import com.visor.archivos.core.Recent
 import com.visor.archivos.core.RecentsStore
+import com.visor.archivos.editor.Draft
+import com.visor.archivos.editor.EditorActivity
 import com.visor.archivos.libros.Library
 import com.visor.archivos.libros.ShelfActions
 import com.visor.archivos.libros.ShelfAddButton
@@ -119,6 +122,8 @@ private fun HomeScreen() {
     val context = LocalContext.current
     val store = remember { RecentsStore(context) }
     var recents by remember { mutableStateOf(store.list()) }
+    val draft = remember { Draft(context.filesDir) }
+    var hasDraft by remember { mutableStateOf(draft.exists()) }
     val prefs = remember { context.getSharedPreferences("inicio", Context.MODE_PRIVATE) }
     var tab by remember { mutableIntStateOf(prefs.getInt("pestaña", 0)) }
     val snackbar = remember { SnackbarHostState() }
@@ -141,6 +146,7 @@ private fun HomeScreen() {
     // Al volver del visor la lista puede haber cambiado
     LifecycleResumeEffect(Unit) {
         recents = store.list()
+        hasDraft = draft.exists()
         onPauseOrDispose { }
     }
 
@@ -193,11 +199,21 @@ private fun HomeScreen() {
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             if (tab == 0) {
-                ExtendedFloatingActionButton(
-                    onClick = { picker.launch(arrayOf("*/*")) },
-                    icon = { Icon(Icons.Filled.Add, null) },
-                    text = { Text(stringResource(R.string.open_file)) },
-                )
+                val draftLabel = stringResource(if (hasDraft) R.string.continue_draft else R.string.new_text)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // El nombre va en el icono: estos botones no leen su texto a los lectores de pantalla
+                    ExtendedFloatingActionButton(
+                        onClick = { EditorActivity.start(context) },
+                        icon = { Icon(Icons.Filled.Edit, draftLabel) },
+                        text = { Text(draftLabel) },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                    ExtendedFloatingActionButton(
+                        onClick = { picker.launch(arrayOf("*/*")) },
+                        icon = { Icon(Icons.Filled.Add, stringResource(R.string.open_file)) },
+                        text = { Text(stringResource(R.string.open_file)) },
+                    )
+                }
             } else {
                 ShelfAddButton()
             }
@@ -225,7 +241,7 @@ private fun HomeScreen() {
                 // Una columna en el móvil plegado; dos o más al desplegar
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 320.dp),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 164.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.widthIn(max = 1000.dp).fillMaxSize(),

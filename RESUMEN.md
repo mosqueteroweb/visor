@@ -1,11 +1,11 @@
 # Resumen de funciones de Visor
 
-**Visor** es un visor de archivos para Android de solo lectura y software libre (GNU GPLv3).
+**Visor** es un visor de archivos para Android, software libre (GNU GPLv3). No modifica los archivos que abre y permite guardar textos nuevos.
 
 🌐 **Idiomas:** español e inglés. Sigue el idioma del móvil y se cambia con la bandera de la barra superior.
 
 ## 🔒 Privacidad y acceso
-- **Solo lectura y sin permisos:** No edita ni modifica archivos, no solicita permisos de almacenamiento y solo lee el archivo que se le entrega desde el selector, **«Abrir con»** o **«Compartir»**.
+- **Sin permisos:** No modifica los archivos que abre, no solicita permisos de almacenamiento y solo lee el archivo que se le entrega desde el selector, **«Abrir con»** o **«Compartir»**.
 - **Detección por contenido:** Identifica el formato analizando el contenido real del archivo (no solo su extensión), con opción en el menú para forzar la vista de texto o hexadecimal.
 
 ## 📂 Formatos compatibles
@@ -18,6 +18,10 @@
 - 🖼️ **Imágenes:** Compatible con JPG, PNG, WebP, GIF, HEIC, AVIF, BMP y SVG, con zoom.
 - 📄 **PDF:** Desplazamiento continuo por páginas, zoom con dos dedos o doble toque, **modo oscuro** opcional (conservando el tono de los colores), vista solo texto y búsqueda de texto (búsqueda y extracción de texto disponibles en Android 15 o posterior; sin soporte para PDF con contraseña).
 - 🔢 **Volcado hexadecimal:** Para cualquier otro tipo de archivo binario o desconocido (carga hasta los primeros 8 MB).
+
+## 🆕 Texto nuevo
+- **Escribir o pegar** un texto y **guardarlo como archivo nuevo** (.txt, .md, .html, .json, .csv, .pgn u otra extensión) en la carpeta que se elija. También desde «Compartir» en otra app.
+- Solo texto, sin formato. Borrador automático hasta que se guarda o se descarta. Los textos enormes se guardan sin editar.
 
 ## 📚 Estantería y lector de ePub (sin DRM)
 - 🗂️ **Estantería («Libros»):** Guarda los ePub abiertos y permite añadir carpetas (incluyendo subcarpetas), mostrando portada y progreso de lectura. Permite reanalizar carpetas y quitar libros o carpetas sin borrar los archivos originales (salvo las copias internas de archivos recibidos sin permiso duradero).

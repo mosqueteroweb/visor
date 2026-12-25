@@ -2,7 +2,7 @@
 
 **Español** · [English](README.en.md)
 
-Visor de archivos para Android. Solo muestra: no edita ni modifica nada.
+Visor de archivos para Android. Abre casi cualquier archivo para leerlo y no modifica nunca los tuyos. También guarda como archivo nuevo un texto escrito o pegado.
 
 Aparece en «Abrir con» y en «Compartir» de cualquier app, y no pide ningún permiso: lee únicamente el archivo que se le entrega. No tiene acceso a internet ni al almacenamiento; los únicos permisos que declara (se conceden al instalar, sin preguntar) son los de seguir leyendo un libro en voz alta con la pantalla apagada.
 
@@ -16,6 +16,7 @@ La app está en español y en inglés. Sigue el idioma del móvil (en español s
   <img src="docs/capturas/6.png" width="200" alt="Estantería de libros">
   <img src="docs/capturas/2.png" width="200" alt="Markdown">
   <img src="docs/capturas/3.png" width="200" alt="Código con resaltado">
+  <img src="docs/capturas/7.png" width="200" alt="Texto nuevo">
   <img src="docs/capturas/4.png" width="200" alt="Hoja de cálculo">
 </p>
 
@@ -35,6 +36,15 @@ La app está en español y en inglés. Sigue el idioma del móvil (en español s
 | Cualquier otro | Volcado hexadecimal |
 
 El tipo se decide por el contenido del archivo, no por su extensión. Desde el menú se puede forzar la vista de texto o la hexadecimal.
+
+## Texto nuevo
+
+«Nuevo texto» abre una página en blanco para escribir o pegar algo de otra app y guardarlo como archivo: `.txt`, `.md`, `.html`, `.json`, `.csv`, `.pgn` o la extensión que se escriba. La carpeta se elige en la ventana de Android, así que no hace falta ningún permiso. También se puede compartir un texto con Visor desde otra app y elegir «Guardar como…» o «Editar».
+
+- Solo texto: lo que se pega pierde el formato (negritas, enlaces, colores).
+- Lo escrito queda como borrador hasta que se guarda o se descarta, aunque se cierre la app.
+- Los textos enormes (más de 300.000 letras, o una sola línea de más de 20.000) se pueden guardar, pero no editar.
+- Crea archivos nuevos: no edita los que ya existen. Si en la ventana de Android se elige uno, Android pregunta antes de sustituirlo.
 
 ## Estantería
 
@@ -108,6 +118,7 @@ La clave de firma se crea una sola vez con `scripts/setup-signing.sh`, que la gu
 
 - `core/`: detección de tipo, decodificación de texto, resaltado y recientes. Sin interfaz, con tests.
 - `viewers/`: un visor por tipo (texto, imagen, PDF, hexadecimal).
+- `editor/`: texto nuevo, borrador y «Guardar como…».
 - `libros/`: estantería, lector de libros, notas y lectura en voz alta.
 - `ui/`: tema, autoría e idioma de la app (`Lang`).
 - `ViewerActivity`: recibe los archivos y elige el visor. `MainActivity`: inicio y recientes.

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -102,6 +104,11 @@ import com.visor.archivos.core.RecentsStore
 import com.visor.archivos.core.TextDecoder
 import com.visor.archivos.core.TextDoc
 import com.visor.archivos.core.TypeDetector
+import com.visor.archivos.editor.Draft
+import com.visor.archivos.editor.EditorActivity
+import com.visor.archivos.editor.TextFile
+import com.visor.archivos.editor.openSaved
+import com.visor.archivos.editor.rememberTextSaver
 import com.visor.archivos.libros.Library
 import com.visor.archivos.libros.ReaderActivity
 import com.visor.archivos.ui.ScaledContent
@@ -124,6 +131,8 @@ import com.visor.archivos.viewers.TextViewer
 import com.visor.archivos.viewers.extractPdfText
 import com.visor.archivos.viewers.pdfTextSupported
 import java.io.File
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.stringResource
 import com.visor.archivos.ui.Lang
 import kotlinx.coroutines.Dispatchers
@@ -154,7 +163,7 @@ class ViewerActivity : ComponentActivity() {
                         )
                     }
                 } else {
-                    ViewerScreen(uri, mime, onBack = ::finish)
+                    ViewerScreen(uri, mime, received = sharedText, onBack = ::finish)
                 }
             }
         }
@@ -222,7 +231,7 @@ private fun errorMessage(context: Context, e: Throwable): String = context.getSt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
+private fun ViewerScreen(uri: Uri, hintMime: String?, received: File?, onBack: () -> Unit) {
     val context = LocalContext.current
     val info by produceState<Load<DocInfo>>(Load.Loading, uri) {
         value = try {
@@ -452,23 +461,26 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
                 if (isPgn && text != null && !search.open) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (site in ChessSite.entries) {
+                            val label = stringResource(R.string.analyze_on, site.label)
                             ExtendedFloatingActionButton(
                                 onClick = {
                                     val games = Pgn.games(text)
                                     if (games.size > 1) pgnChoices = site to games else analyze(context, site, games.firstOrNull()?.text ?: text)
                                 },
-                                icon = { Text(site.icon, fontSize = 22.sp) },
-                                text = { Text(stringResource(R.string.analyze_on, site.label)) },
+                                icon = { Text(site.icon, fontSize = 22.sp, modifier = Modifier.clearAndSetSemantics { contentDescription = label }) },
+                                text = { Text(label) },
                             )
                         }
                     }
+                } else if (received != null && text != null && !search.open) {
+                    ReceivedTextActions(text = { received.readText() }, onDone = onBack)
                 }
             },
         ) { padding ->
             // Los visores ocupan toda la pantalla y reciben el hueco inferior como relleno del contenido
             val topOnly = Modifier.padding(top = padding.calculateTopPadding())
-            // Con el botón de chess.com, hueco extra para que no tape las últimas líneas
-            val bottom = PaddingValues(bottom = padding.calculateBottomPadding() + if (isPgn) 168.dp else 8.dp)
+            // Con botones flotantes, hueco extra para que no tapen las últimas líneas
+            val bottom = PaddingValues(bottom = padding.calculateBottomPadding() + if (isPgn || received != null) 168.dp else 8.dp)
 
             ScaledContent(textScale / 100f) {
             when (val state = info) {
@@ -682,6 +694,65 @@ private fun ViewerScreen(uri: Uri, hintMime: String?, onBack: () -> Unit) {
 
     if (showInfo && doc != null) {
         ModalBottomSheet(onDismissRequest = { showInfo = false }) { InfoSheet(doc) }
+    }
+}
+
+/** Un texto que llega por «Compartir» no es un archivo: se puede guardar tal cual o pasar antes por el editor. */
+@Composable
+private fun ReceivedTextActions(text: () -> String, onDone: () -> Unit) {
+    val context = LocalContext.current
+    // El texto recibido, a la espera de decidir qué se hace con el borrador que ya había
+    var waiting by remember { mutableStateOf<String?>(null) }
+    val draft = remember { Draft(context.filesDir) }
+
+    fun edit(content: String) {
+        try {
+            draft.write(content)
+        } catch (e: java.io.IOException) {
+            toast(context, context.getString(R.string.draft_failed))
+            return
+        }
+        EditorActivity.start(context)
+        onDone()
+    }
+
+    val save = rememberTextSaver(text) { saved ->
+        openSaved(context, saved)
+        onDone()
+    }
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ExtendedFloatingActionButton(
+            onClick = { if (draft.exists()) waiting = text() else edit(text()) },
+            icon = { Icon(Icons.Filled.Edit, stringResource(R.string.edit)) },
+            text = { Text(stringResource(R.string.edit)) },
+        )
+        ExtendedFloatingActionButton(
+            onClick = save,
+            icon = { Icon(Icons.Filled.Check, stringResource(R.string.save_as)) },
+            text = { Text(stringResource(R.string.save_as)) },
+        )
+    }
+
+    waiting?.let { content ->
+        AlertDialog(
+            onDismissRequest = { waiting = null },
+            title = { Text(stringResource(R.string.draft_there)) },
+            text = { Text(stringResource(R.string.draft_there_detail)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    waiting = null
+                    val whole = draft.read().trimEnd() + "\n\n" + content
+                    // Juntos podrían dejar el borrador sin poder editarse
+                    if (TextFile.editable(whole)) edit(whole) else toast(context, context.getString(R.string.text_too_long))
+                }) { Text(stringResource(R.string.draft_append)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    waiting = null
+                    edit(content)
+                }) { Text(stringResource(R.string.draft_replace)) }
+            },
+        )
     }
 }
 

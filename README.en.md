@@ -2,7 +2,7 @@
 
 [Español](README.md) · **English**
 
-File viewer for Android. It only shows files: it never edits or changes anything.
+File viewer for Android. It opens almost any file for reading and never changes yours. It can also save text you write or paste as a new file.
 
 It appears in “Open with” and “Share” in any app, and it asks for no permissions: it only reads the file it's handed. It has no internet or storage access; the only permissions it declares (granted at install time, without asking) are the ones needed to keep reading a book aloud with the screen off.
 
@@ -16,6 +16,7 @@ The app is in English and Spanish. It follows the phone's language (Spanish if t
   <img src="docs/capturas/en/6.png" width="200" alt="Book shelf">
   <img src="docs/capturas/en/2.png" width="200" alt="Markdown">
   <img src="docs/capturas/en/3.png" width="200" alt="Code with syntax highlighting">
+  <img src="docs/capturas/en/7.png" width="200" alt="New text">
   <img src="docs/capturas/en/4.png" width="200" alt="Table">
 </p>
 
@@ -35,6 +36,15 @@ The app is in English and Spanish. It follows the phone's language (Spanish if t
 | Anything else | Hex dump |
 
 The type is decided by the file's content, not its extension. The menu can force the text or hex view.
+
+## New text
+
+“New text” opens a blank page to write or paste something from another app and save it as a file: `.txt`, `.md`, `.html`, `.json`, `.csv`, `.pgn` or any extension you type. You choose the folder in Android's own window, so no permission is needed. You can also share text with Visor from another app and choose “Save as…” or “Edit”.
+
+- Text only: whatever you paste loses its formatting (bold, links, colors).
+- What you write stays as a draft until you save or discard it, even if the app is closed.
+- Huge texts (over 300,000 characters, or a single line over 20,000) can be saved but not edited.
+- It creates new files: it doesn't edit existing ones. If you pick one in Android's window, Android asks before replacing it.
 
 ## Shelf
 
@@ -108,6 +118,7 @@ The signing key is created once with `scripts/setup-signing.sh`, which stores it
 
 - `core/`: type detection, text decoding, highlighting and recents. No UI, with tests.
 - `viewers/`: one viewer per type (text, image, PDF, hex).
+- `editor/`: new text, draft and “Save as…”.
 - `libros/`: shelf, book reader, notes and read aloud.
 - `ui/`: theme, credits and app language (`Lang`).
 - `ViewerActivity`: receives files and picks the viewer. `MainActivity`: home, recents and shelf.
