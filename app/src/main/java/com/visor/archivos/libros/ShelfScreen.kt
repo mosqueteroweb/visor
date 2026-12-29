@@ -18,14 +18,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -41,18 +48,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.Hyphens
@@ -68,7 +78,7 @@ import com.visor.archivos.viewers.CenteredMessage
 import java.io.File
 import kotlin.math.roundToInt
 
-enum class ShelfSort(val label: Int) { RECENT(R.string.sort_recent), TITLE(R.string.sort_title), AUTHOR(R.string.sort_author) }
+enum class ShelfSort(val label: Int) { ADDED(R.string.sort_added), RECENT(R.string.sort_recent), TITLE(R.string.sort_title), AUTHOR(R.string.sort_author) }
 
 /** Búsqueda y orden de la estantería, compartidos entre la barra superior y la lista. */
 @Stable
@@ -76,7 +86,7 @@ class ShelfUi(context: Context) {
     private val prefs = context.getSharedPreferences("inicio", Context.MODE_PRIVATE)
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
-    var sort by mutableStateOf(ShelfSort.entries.firstOrNull { it.name == prefs.getString("ordenLibros", null) } ?: ShelfSort.RECENT)
+    var sort by mutableStateOf(ShelfSort.entries.firstOrNull { it.name == prefs.getString("ordenLibros", null) } ?: ShelfSort.ADDED)
         private set
 
     fun sortBy(value: ShelfSort) {
@@ -100,11 +110,14 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
     val sorted = remember(books, ui.sort, ui.query) {
         val query = ui.query.trim()
         val shown = if (query.isEmpty()) books else books.filter { it.title.contains(query, true) || it.author?.contains(query, true) == true }
-        when (ui.sort) {
-            ShelfSort.RECENT -> shown.sortedWith(compareByDescending<Book> { it.openedAt }.thenByDescending { it.addedAt })
-            ShelfSort.TITLE -> shown.sortedBy { it.title.lowercase() }
-            ShelfSort.AUTHOR -> shown.sortedWith(compareBy<Book> { it.author == null }.thenBy { it.author?.lowercase() }.thenBy { it.title.lowercase() })
-        }
+        ShelfRules.sorted(shown, ui.sort)
+    }
+
+    val reading = remember(books) { ShelfRules.reading(books) }
+    fun exportNotes(book: Book) {
+        val loaded = Notes.load(book)
+        Notes.tellDamage(context, loaded)
+        if (loaded.notes.isNotEmpty()) Notes.share(context, book, loaded.notes)
     }
 
     Column(Modifier.fillMaxSize().padding(padding)) {
@@ -144,25 +157,43 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
                 )
             }
         } else {
+            val grid = rememberLazyGridState()
+            // La cuadrícula sigue al libro que tenía arriba: estando al principio, un favorito nuevo quedaría escondido encima
+            val atTop = Snapshot.withoutReadObservation { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 }
+            val shownOrder = remember { arrayOf(sorted) }
+            SideEffect {
+                if (atTop && shownOrder[0] !== sorted) grid.requestScrollToItem(0)
+                shownOrder[0] = sorted
+            }
             LazyVerticalGrid(
+                state = grid,
                 columns = GridCells.Adaptive(minSize = 112.dp * largeTextFactor()),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                // Al buscar solo se ven los que coinciden
+                if (reading != null && ui.query.isBlank()) {
+                    item(key = "seguir", span = { GridItemSpan(maxLineSpan) }) {
+                        ReadingCard(
+                            reading,
+                            noteCounts[Notes.keyFor(reading)] ?: 0,
+                            onExportNotes = { exportNotes(reading) },
+                            onOpen = { ReaderActivity.start(context, reading.id) },
+                            onRemove = { Library.remove(reading.id)?.let(onRemoved) },
+                        )
+                    }
+                }
                 items(sorted, key = { it.id }) { book ->
                     val notes = noteCounts[Notes.keyFor(book)] ?: 0
                     BookCard(
                         book,
                         notes,
-                        onExportNotes = {
-                            val loaded = Notes.load(book)
-                            Notes.tellDamage(context, loaded)
-                            if (loaded.notes.isNotEmpty()) Notes.share(context, book, loaded.notes)
-                        },
+                        onExportNotes = { exportNotes(book) },
                         onOpen = { ReaderActivity.start(context, book.id) },
                         onRemove = { Library.remove(book.id)?.let(onRemoved) },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -302,10 +333,59 @@ private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
     )
 }
 
+/** El libro que se está leyendo, siempre a mano al principio de la estantería sea cual sea su orden. */
 @Composable
-private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun ReadingCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Box {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onLongClickLabel = stringResource(R.string.options))
+            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        if (book.cover != null) {
+            AsyncImage(
+                model = File(book.cover),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.padding(end = 12.dp).size(width = 56.dp, height = 84.dp).clip(RoundedCornerShape(6.dp)),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.continue_reading), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            book.author?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                LinearProgressIndicator(
+                    progress = { book.progress },
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier.weight(1f).height(4.dp),
+                )
+                Text(
+                    progressLabel(book).orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.options_of, book.title)) }
+            BookMenu(book, notes, menu, onDismiss = { menu = false }, onExportNotes, onRemove)
+        }
+    }
+}
+
+@Composable
+private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
         Column(
             Modifier
                 .clip(RoundedCornerShape(12.dp))
@@ -327,14 +407,14 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    // Empieza por debajo del botón de opciones, para que no tape el título
+                    // Empieza por debajo del corazón y del botón de opciones y acaba por encima de la marca de leído
                     Text(
                         book.title,
                         style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph),
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 40.dp, bottom = 10.dp),
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 40.dp, bottom = if (book.read) 40.dp else 10.dp),
                     )
                 }
                 // Opciones a la vista, además de la pulsación larga
@@ -345,7 +425,13 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                 ) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.options_of, book.title), modifier = Modifier.size(18.dp))
                 }
-                if (book.progress > 0f) {
+                if (book.favorite) {
+                    CoverBadge(Icons.Filled.Favorite, stringResource(R.string.favorite), Color.White, FavoriteRed, Modifier.align(Alignment.TopStart))
+                }
+                // El texto de debajo ya dice «Leído»
+                if (book.read) {
+                    CoverBadge(Icons.Filled.Check, null, ReadGreen, Color.White, Modifier.align(Alignment.BottomEnd))
+                } else if (book.progress > 0f) {
                     LinearProgressIndicator(
                         progress = { book.progress },
                         trackColor = Color.Black.copy(alpha = 0.25f),
@@ -389,25 +475,60 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                 }
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (notes > 0) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.export_notes_md)) },
-                    onClick = {
-                        menu = false
-                        onExportNotes()
-                    },
-                )
-            }
+        BookMenu(book, notes, menu, onDismiss = { menu = false }, onExportNotes, onRemove)
+    }
+}
+
+/** Opciones de un libro, en su tarjeta y en «Seguir leyendo». */
+@Composable
+private fun BookMenu(book: Book, notes: Int, expanded: Boolean, onDismiss: () -> Unit, onExportNotes: () -> Unit, onRemove: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text(stringResource(if (book.favorite) R.string.favorite_remove else R.string.favorite_add)) },
+            leadingIcon = { Icon(if (book.favorite) Icons.Outlined.FavoriteBorder else Icons.Filled.Favorite, null) },
+            onClick = {
+                onDismiss()
+                Library.setFavorite(book.id, !book.favorite)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(if (book.read) R.string.mark_unread else R.string.mark_read)) },
+            leadingIcon = { Icon(if (book.read) Icons.Filled.Clear else Icons.Filled.Check, null) },
+            onClick = {
+                onDismiss()
+                Library.setRead(book.id, !book.read)
+            },
+        )
+        HorizontalDivider()
+        if (notes > 0) {
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.remove_from_shelf)) },
+                text = { Text(stringResource(R.string.export_notes_md)) },
                 onClick = {
-                    menu = false
-                    onRemove()
+                    onDismiss()
+                    onExportNotes()
                 },
             )
         }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.remove_from_shelf)) },
+            onClick = {
+                onDismiss()
+                onRemove()
+            },
+        )
     }
+}
+
+private val ReadGreen = Color(0xFF2E7D32)
+private val FavoriteRed = Color(0xFFD32F2F)
+
+/** Marca redonda sobre la portada, con borde blanco para que se vea en las de cualquier color. */
+@Composable
+private fun CoverBadge(icon: ImageVector, description: String?, background: Color, tint: Color, modifier: Modifier) {
+    Box(
+        modifier.padding(4.dp).size(32.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(background),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, description, tint = tint, modifier = Modifier.size(20.dp)) }
 }
 
 @Composable
@@ -415,7 +536,7 @@ private fun notesLabel(notes: Int): String? = if (notes == 0) null else pluralSt
 
 @Composable
 private fun progressLabel(book: Book): String? = when {
-    book.progress >= 0.995f -> stringResource(R.string.finished)
+    book.read -> stringResource(R.string.finished)
     book.openedAt > 0 -> stringResource(R.string.percent, (book.progress * 100).roundToInt())
     else -> null
 }

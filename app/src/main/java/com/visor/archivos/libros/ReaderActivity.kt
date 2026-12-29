@@ -511,7 +511,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
         }
     }
 
-    private fun maxScroll() = computeVerticalScrollRange() - computeVerticalScrollExtent()
+    fun maxScroll() = computeVerticalScrollRange() - computeVerticalScrollExtent()
 
     fun scrollFraction(): Float {
         val max = maxScroll()
@@ -530,7 +530,7 @@ private class ReaderWebView(context: Context) : WebView(context) {
 }
 
 /** Estado de la lectura y puente entre el WebView y el libro. */
-private class ReaderController(private val context: Context, val epub: EpubFile, startChapter: Int, startFraction: Float) {
+private class ReaderController(private val context: Context, val epub: EpubFile, startChapter: Int, startFraction: Float, startProgress: Float) {
     val spine = epub.pkg.spine
     var chapter by mutableIntStateOf(startChapter.coerceIn(0, spine.lastIndex))
         private set
@@ -542,6 +542,9 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         private set
     var pageCount by mutableIntStateOf(1)
         private set
+
+    /** El capítulo cabe entero en la pantalla: su principio es también su final. */
+    private var wholeChapter by mutableStateOf(ShelfRules.atEnd(startProgress))
 
     var paged = true
     @Volatile var css = ""
@@ -600,7 +603,10 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
     private val sizes = spine.map { epub.size(it).toDouble() }
     private val before = sizes.runningFold(0.0) { a, b -> a + b }
     val progress: Float
-        get() = ((before[chapter] + fraction * sizes[chapter]) / before.last()).toFloat().coerceIn(0f, 1f)
+        get() = when {
+            wholeChapter && chapter == spine.lastIndex -> 1f
+            else -> ((before[chapter] + fraction * sizes[chapter]) / before.last()).toFloat().coerceIn(0f, 1f)
+        }
 
     /** Título de cada capítulo según el índice; si no figura, el del anterior que sí figure. */
     val chapterTitles: List<String?> = run {
@@ -615,6 +621,7 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
 
     fun go(index: Int, fragment: String? = null, at: Float = 0f) {
         if (index !in spine.indices) return
+        if (index != chapter) wholeChapter = false
         chapter = index
         fraction = if (fragment == null) at else 0f
         if (paged) {
@@ -705,6 +712,9 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
 
     fun onPageFinished() {
         if (!paged) {
+            // Con las imágenes ya colocadas, que pueden alargar el capítulo
+            val shown = chapter
+            web.postDelayed({ if (!paged && chapter == shown && web.contentHeight > 0) updateWholeChapter(web.maxScroll() <= 0) }, 500)
             web.evaluateJavascript(notesScript(), null)
             pendingNote?.let { id -> web.evaluateJavascript("window.__n && __n.reveal(${JSONObject.quote(id)})", null) }
             pendingNote = null
@@ -799,7 +809,15 @@ private class ReaderController(private val context: Context, val epub: EpubFile,
         pageCount = parts[0].coerceAtLeast(1)
         page = parts[1].coerceIn(0, pageCount - 1)
         fraction = if (pageCount > 1) page.toFloat() / (pageCount - 1) else 0f
+        updateWholeChapter(pageCount == 1)
         return true
+    }
+
+    private fun updateWholeChapter(whole: Boolean) {
+        if (whole == wholeChapter) return
+        wholeChapter = whole
+        web.removeCallbacks(saveWhenIdle)
+        web.postDelayed(saveWhenIdle, 800)
     }
 
     private fun applyPendingScroll() {
@@ -1087,7 +1105,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
     val fontScale = LocalConfiguration.current.fontScale
     fun textZoom(z: Int) = (z * fontScale).roundToInt()
 
-    val controller = remember(epub) { ReaderController(context, epub, book.chapter, book.fraction) }
+    val controller = remember(epub) { ReaderController(context, epub, book.chapter, book.fraction, book.progress) }
     fun save() = Library.savePosition(book.id, controller.chapter, controller.fraction, controller.progress)
     /** Aunque no se puedan guardar, siguen en pantalla: se reintenta con el siguiente cambio. */
     fun storeNotes(list: List<Note>): Boolean {
@@ -1165,6 +1183,7 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
             restyle()
         }
     }
+    var laidOut by remember(controller) { mutableStateOf(false) }
     val voice = remember(controller) {
         ReadAloud(
             context,
@@ -1184,7 +1203,11 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
                 },
             ),
         ).also { voice ->
-            controller.onLaidOut = voice::laidOut
+            controller.onLaidOut = {
+                laidOut = true
+                ResumeReading.shown(context)
+                voice.laidOut()
+            }
             controller.onUserMove = voice::userMoved
             controller.onUserScroll = voice::userScrolling
         }
@@ -1195,6 +1218,8 @@ private fun Reader(book: Book, epub: EpubFile, onBack: () -> Unit) {
     DisposableEffect(voice) { onDispose { voice.release() } }
     // La lectura en voz alta sigue al salir de la app o apagar la pantalla (ReadingService)
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { save() }
+    // Al volver a un libro que ya estaba abierto no se vuelve a colocar
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (laidOut) ResumeReading.shown(context) }
 
     // Teclado y botones de volumen: otra forma de pasar página, también con lector de pantalla
     DisposableEffect(controller) {

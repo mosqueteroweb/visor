@@ -142,6 +142,7 @@
     <string name="scan_error">“%1$s” couldn\'t be scanned.</string>
     <string name="untitled">Untitled</string>
     <string name="folder">Folder</string>
+    <string name="sort_added">Recently added</string>
     <string name="sort_recent">Recently read</string>
     <string name="sort_title">Title</string>
     <string name="sort_author">Author</string>
@@ -167,6 +168,12 @@
     <string name="export_notes_md">Export notes (.md)</string>
     <string name="remove_from_shelf">Remove from shelf</string>
     <string name="finished">Finished</string>
+    <string name="continue_reading">Continue reading</string>
+    <string name="mark_read">Mark as finished</string>
+    <string name="mark_unread">Mark as not finished</string>
+    <string name="favorite">Favorite</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_sepia">Sepia</string>

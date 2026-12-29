@@ -86,6 +86,7 @@ import com.visor.archivos.core.RecentsStore
 import com.visor.archivos.editor.Draft
 import com.visor.archivos.editor.EditorActivity
 import com.visor.archivos.libros.Library
+import com.visor.archivos.libros.ResumeReading
 import com.visor.archivos.libros.ShelfActions
 import com.visor.archivos.libros.ShelfAddButton
 import com.visor.archivos.libros.ShelfContent
@@ -103,7 +104,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Library.init(this)
+        cold = savedInstanceState == null
         setContent { VisorTheme { HomeScreen() } }
+    }
+
+    private var cold = false
+
+    override fun onStart() {
+        val book = ResumeReading.bookToOpen(this, cold)
+        cold = false
+        super.onStart()
+        book?.let { ResumeReading.open(this, it) }
     }
 }
 
@@ -129,6 +140,8 @@ private fun HomeScreen() {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val shelf = remember { ShelfUi(context) }
+    // «Atrás» en la estantería cierra Visor del todo: la próxima vez se abre por el libro
+    BackHandler(enabled = tab == 1) { (context as? Activity)?.finish() }
     BackHandler(enabled = tab == 1 && shelf.searching) { shelf.closeSearch() }
     var showAuthorship by remember { mutableStateOf(false) }
     if (showAuthorship) AuthorshipDialog { showAuthorship = false }

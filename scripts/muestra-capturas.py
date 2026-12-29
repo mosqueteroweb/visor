@@ -30,9 +30,10 @@ NOTES = [
     (0, "noventa, oyó algo distinto: pasos que no eran los suyos", "Aquí empieza el misterio", .47),
     (1, "estrellas", "", .63),
 ]
-# título, autoría, leído, color de la portada (None: sin portada), notas
+# Los de FAVORITES llevan corazón. Título, autoría, leído, color de la portada (None: sin portada), notas
+FAVORITES = {"El faro", "Las estaciones del pan"}
 SHELF = [
-    ("El faro", "Lucía Marín", 0.0, None, NOTES),
+    ("El faro", "Lucía Marín", .24, None, NOTES),
     ("Cuaderno de bitácora", "Marina Solís", .33, (38, 84, 124), []),
     ("Las estaciones del pan", "Bruno Castaño", 1.0, (176, 98, 52), []),
     ("Historia de los faros de la costa atlántica", "Elena Montenegro y Raúl Ibarra", .62, None, []),
@@ -71,8 +72,9 @@ for i, (title, author, read, color, notes) in enumerate(SHELF):
         png(os.path.join(OUT, "portadas", f"{i}.png"), 200, 300, color)
     books.append(dict(
         id=f"muestra{i}", uri=f"file://{APP}/libros/el-faro.epub" if i == 0 else f"content://muestra/{i}", title=title, author=author,
-        cover=f"{APP}/portadas/{i}.png" if color else "", size=1000, folder="", copy=i == 0, chapter=0, fraction=0, progress=read,
-        added=NOW - i * 1000, opened=0 if i == 5 else NOW - i * 3600000))
+        cover=f"{APP}/portadas/{i}.png" if color else "", size=1000, folder="", copy=i == 0, chapter=0, fraction=.33 if i == 0 else 0, progress=read,
+        added=NOW - i * 1000, opened=0 if i == 5 else NOW - (0 if i == 1 else i + 1) * 3600000,  # el 1 es el de «Seguir leyendo»
+        read=read == 1, favorite=title in FAVORITES))
     if notes:
         key = hashlib.sha1(f"notas|{title.lower()}|{author.lower()}".encode()).hexdigest()[:16]
         with open(os.path.join(OUT, "notas", key + ".json"), "w") as f:

@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
  * - [uri]: documento original (con permiso duradero) o, si [copy], la copia guardada dentro de la app.
  * - [folder]: carpeta analizada de la que procede, si es el caso.
  * - [chapter]/[fraction]: por dónde se iba; [progress]: proporción leída del libro entero.
+ * - [read]: leído, porque se llegó al final o porque se marcó a mano.
  */
 data class Book(
     val id: String,
@@ -56,6 +57,8 @@ data class Book(
     val progress: Float = 0f,
     val addedAt: Long,
     val openedAt: Long = 0,
+    val read: Boolean = false,
+    val favorite: Boolean = false,
 )
 
 /** Carpeta analizada. [excluded]: libros que se quitaron a mano y no deben volver al reanalizar. */
@@ -281,8 +284,17 @@ object Library {
     fun savePosition(id: String, chapter: Int, fraction: Float, progress: Float) {
         val now = System.currentTimeMillis()
         _books.update { list ->
-            list.map { if (it.id == id) it.copy(chapter = chapter, fraction = fraction, progress = progress, openedAt = now) else it }
+            list.map { if (it.id == id) ShelfRules.moveTo(it, chapter, fraction, progress, now) else it }
         }
+        scope.launch { save() }
+    }
+
+    fun setRead(id: String, read: Boolean) = change(id) { it.copy(read = read) }
+
+    fun setFavorite(id: String, favorite: Boolean) = change(id) { it.copy(favorite = favorite) }
+
+    private fun change(id: String, edit: (Book) -> Book) {
+        _books.update { list -> list.map { if (it.id == id) edit(it) else it } }
         scope.launch { save() }
     }
 
@@ -315,7 +327,8 @@ object Library {
                 _messages.tryEmit(text(R.string.scan_unavailable, folder.name))
                 return@withLock
             }
-            val found = listing.items
+            // De más antiguo a más reciente: el último en entrar es el primero de «Últimos añadidos»
+            val found = listing.items.sortedBy { it.modified }
             // Antes de añadir: un libro cambiado de sitio sale con la dirección vieja y entra con la nueva
             val gone = ShelfRules.gone(_books.value, folder.uri, found.map { it.uri.toString() }.toHashSet(), listing.complete)
             if (gone.isNotEmpty()) {
@@ -367,7 +380,7 @@ object Library {
         }
     }
 
-    private class Found(val uri: Uri, val name: String, val size: Long)
+    private class Found(val uri: Uri, val name: String, val size: Long, val modified: Long)
 
     /** [complete]: se han podido leer todas las subcarpetas. */
     private class Listing(val items: List<Found>, val complete: Boolean)
@@ -395,6 +408,7 @@ object Library {
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
         while (pending.isNotEmpty()) {
             val (docId, depth) = pending.removeFirst()
@@ -415,7 +429,7 @@ object Library {
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         if (depth < 8 && !name.startsWith(".")) pending.add(id to depth + 1)
                     } else if (name.endsWith(".epub", ignoreCase = true) || mime == "application/epub+zip") {
-                        out += Found(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, size)
+                        out += Found(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, size, if (c.isNull(4)) 0 else c.getLong(4))
                     }
                 }
             }

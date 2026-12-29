@@ -142,6 +142,7 @@
     <string name="scan_error">No se pudo analizar «%1$s».</string>
     <string name="untitled">Sin título</string>
     <string name="folder">Carpeta</string>
+    <string name="sort_added">Últimos añadidos</string>
     <string name="sort_recent">Últimos leídos</string>
     <string name="sort_title">Título</string>
     <string name="sort_author">Autor</string>
@@ -166,7 +167,13 @@
     <string name="options_of">Opciones de %1$s</string>
     <string name="export_notes_md">Exportar notas (.md)</string>
     <string name="remove_from_shelf">Quitar de la estantería</string>
-    <string name="finished">Terminado</string>
+    <string name="finished">Leído</string>
+    <string name="continue_reading">Seguir leyendo</string>
+    <string name="mark_read">Marcar como leído</string>
+    <string name="mark_unread">Marcar como no leído</string>
+    <string name="favorite">Favorito</string>
+    <string name="favorite_add">Añadir a favoritos</string>
+    <string name="favorite_remove">Quitar de favoritos</string>
     <string name="theme_system">Sistema</string>
     <string name="theme_light">Claro</string>
     <string name="theme_sepia">Sepia</string>
