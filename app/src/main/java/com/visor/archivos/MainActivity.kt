@@ -85,12 +85,14 @@ import com.visor.archivos.core.Recent
 import com.visor.archivos.core.RecentsStore
 import com.visor.archivos.editor.Draft
 import com.visor.archivos.editor.EditorActivity
+import com.visor.archivos.libros.Book
 import com.visor.archivos.libros.Library
 import com.visor.archivos.libros.ResumeReading
 import com.visor.archivos.libros.ShelfActions
 import com.visor.archivos.libros.ShelfAddButton
 import com.visor.archivos.libros.ShelfContent
 import com.visor.archivos.libros.ShelfUi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.visor.archivos.ui.AuthorshipDialog
 import com.visor.archivos.ui.VisorTheme
@@ -172,6 +174,22 @@ private fun HomeScreen() {
         prefs.edit().putInt("pestaña", index).apply()
     }
 
+    /** El libro cambia de sitio: se dice qué ha pasado y se puede deshacer. Solo se avisa del último. */
+    var favoriteNotice by remember { mutableStateOf<Job?>(null) }
+    fun toggleFavorite(book: Book) {
+        val favorite = !book.favorite
+        Library.setFavorite(book.id, favorite)
+        favoriteNotice?.cancel()
+        favoriteNotice = scope.launch {
+            val result = snackbar.showSnackbar(
+                context.getString(if (favorite) R.string.favorite_added else R.string.favorite_removed, book.title),
+                actionLabel = context.getString(R.string.undo),
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) Library.setFavorite(book.id, !favorite)
+        }
+    }
+
     Scaffold(
         topBar = {
             Column {
@@ -233,7 +251,7 @@ private fun HomeScreen() {
         },
     ) { padding ->
         if (tab == 1) {
-            ShelfContent(padding, shelf) { book ->
+            ShelfContent(padding, shelf, onFavorite = ::toggleFavorite, onRemoved = { book ->
                 scope.launch {
                     val result = snackbar.showSnackbar(
                         context.getString(R.string.book_removed, book.title),
@@ -242,7 +260,7 @@ private fun HomeScreen() {
                     )
                     if (result == SnackbarResult.ActionPerformed) Library.undoRemove(book.id) else Library.confirmRemoval(book.id)
                 }
-            }
+            })
         } else if (recents.isEmpty()) {
             CenteredMessage(
                 title = stringResource(R.string.home_empty_title),

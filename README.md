@@ -50,10 +50,8 @@ El tipo se decide por el contenido del archivo, no por su extensión. Desde el m
 
 La pestaña «Libros» guarda los ePub abiertos y los de las carpetas que se añadan (se analizan también las subcarpetas). Muestra portada y progreso (con la letra del sistema grande, las tarjetas se ensanchan para que quepan los títulos), y permite quitar libros o carpetas sin borrar los archivos. «Volver a analizar carpetas» recoge los libros nuevos y quita los que ya no están; si la carpeta no está disponible en ese momento (tarjeta, USB, nube), no quita nada. Visor recuerda por dónde ibas en los libros que salen de la estantería, por si vuelven.
 
-Desde las opciones de cada libro (⋮ o pulsación larga):
-
-- **Favorito**: lleva un corazón y sale siempre delante, sea cual sea el orden.
-- **Leído**: lleva un check verde sobre la portada. Al llegar a la última página se marca solo, y se puede marcar o desmarcar a mano.
+- **Favorito**: se marca y se desmarca tocando el corazón de la portada, y sale siempre delante, sea cual sea el orden.
+- **Leído**: lleva un check verde sobre la portada. Al llegar a la última página se marca solo, y se puede marcar o desmarcar a mano en las opciones del libro (⋮ o pulsación larga).
 
 **Seguir leyendo**: encima de todos aparece el último libro abierto que no está leído, sea cual sea el orden. Al abrir Visor desde su icono se va directo a ese libro, por donde se dejó, si lo último que se usó fue un libro o la pestaña «Libros»; con «Atrás» se vuelve a la estantería.
 

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -62,7 +63,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.Hyphens
@@ -100,9 +100,9 @@ class ShelfUi(context: Context) {
     }
 }
 
-/** Estantería: los libros abiertos y los de las carpetas añadidas. [onRemoved] permite ofrecer «Deshacer». */
+/** Estantería: los libros abiertos y los de las carpetas añadidas. [onRemoved] y [onFavorite] permiten ofrecer «Deshacer». */
 @Composable
-fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit) {
+fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit, onFavorite: (Book) -> Unit) {
     val context = LocalContext.current
     val books by Library.books.collectAsState()
     val scan by Library.scan.collectAsState()
@@ -158,12 +158,19 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
             }
         } else {
             val grid = rememberLazyGridState()
-            // La cuadrícula sigue al libro que tenía arriba: estando al principio, un favorito nuevo quedaría escondido encima
-            val atTop = Snapshot.withoutReadObservation { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 }
             val shownOrder = remember { arrayOf(sorted) }
             SideEffect {
-                if (atTop && shownOrder[0] !== sorted) grid.requestScrollToItem(0)
+                val old = shownOrder[0]
                 shownOrder[0] = sorted
+                if (old !== sorted) Snapshot.withoutReadObservation {
+                    // La cuadrícula sigue al libro que tenía arriba. Estando al principio, un favorito nuevo quedaría
+                    // escondido encima; y si el que cambia de sitio es ese mismo, se iría detrás de él
+                    val index = grid.firstVisibleItemIndex
+                    val offset = grid.firstVisibleItemScrollOffset
+                    val first = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+                    val moved = old.firstOrNull { it.id == first }?.favorite != sorted.firstOrNull { it.id == first }?.favorite
+                    if (moved || (index == 0 && offset == 0)) grid.requestScrollToItem(index, offset)
+                }
             }
             LazyVerticalGrid(
                 state = grid,
@@ -181,6 +188,7 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
                             noteCounts[Notes.keyFor(reading)] ?: 0,
                             onExportNotes = { exportNotes(reading) },
                             onOpen = { ReaderActivity.start(context, reading.id) },
+                            onFavorite = { onFavorite(reading) },
                             onRemove = { Library.remove(reading.id)?.let(onRemoved) },
                         )
                     }
@@ -192,6 +200,7 @@ fun ShelfContent(padding: PaddingValues, ui: ShelfUi, onRemoved: (Book) -> Unit)
                         notes,
                         onExportNotes = { exportNotes(book) },
                         onOpen = { ReaderActivity.start(context, book.id) },
+                        onFavorite = { onFavorite(book) },
                         onRemove = { Library.remove(book.id)?.let(onRemoved) },
                         modifier = Modifier.animateItem(),
                     )
@@ -335,7 +344,7 @@ private fun FoldersDialog(folders: List<Folder>, onDismiss: () -> Unit) {
 
 /** El libro que se está leyendo, siempre a mano al principio de la estantería sea cual sea su orden. */
 @Composable
-private fun ReadingCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun ReadingCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onFavorite: () -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -377,13 +386,21 @@ private fun ReadingCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpe
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.options_of, book.title)) }
-            BookMenu(book, notes, menu, onDismiss = { menu = false }, onExportNotes, onRemove)
+            BookMenu(book, notes, menu, onDismiss = { menu = false }, onExportNotes, onRemove, onFavorite)
         }
     }
 }
 
 @Composable
-private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+private fun BookCard(
+    book: Book,
+    notes: Int,
+    onExportNotes: () -> Unit,
+    onOpen: () -> Unit,
+    onFavorite: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
         Column(
@@ -425,12 +442,27 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
                 ) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.options_of, book.title), modifier = Modifier.size(18.dp))
                 }
-                if (book.favorite) {
-                    CoverBadge(Icons.Filled.Favorite, stringResource(R.string.favorite), Color.White, FavoriteRed, Modifier.align(Alignment.TopStart))
+                // Sin marcar es tan discreto como el botón de opciones; marcado, destaca
+                IconToggleButton(
+                    checked = book.favorite,
+                    onCheckedChange = { onFavorite() },
+                    colors = IconButtonDefaults.iconToggleButtonColors(
+                        containerColor = Color.Black.copy(alpha = 0.45f),
+                        contentColor = Color.White,
+                        checkedContainerColor = Color.White,
+                        checkedContentColor = FavoriteRed,
+                    ),
+                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(32.dp),
+                ) {
+                    Icon(
+                        if (book.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        stringResource(R.string.favorite_of, book.title),
+                        modifier = Modifier.size(if (book.favorite) 20.dp else 18.dp),
+                    )
                 }
                 // El texto de debajo ya dice «Leído»
                 if (book.read) {
-                    CoverBadge(Icons.Filled.Check, null, ReadGreen, Color.White, Modifier.align(Alignment.BottomEnd))
+                    ReadBadge(Modifier.align(Alignment.BottomEnd))
                 } else if (book.progress > 0f) {
                     LinearProgressIndicator(
                         progress = { book.progress },
@@ -479,16 +511,16 @@ private fun BookCard(book: Book, notes: Int, onExportNotes: () -> Unit, onOpen: 
     }
 }
 
-/** Opciones de un libro, en su tarjeta y en «Seguir leyendo». */
+/** Opciones de un libro, en su tarjeta y en «Seguir leyendo». [onFavorite]: solo donde no hay corazón a la vista. */
 @Composable
-private fun BookMenu(book: Book, notes: Int, expanded: Boolean, onDismiss: () -> Unit, onExportNotes: () -> Unit, onRemove: () -> Unit) {
+private fun BookMenu(book: Book, notes: Int, expanded: Boolean, onDismiss: () -> Unit, onExportNotes: () -> Unit, onRemove: () -> Unit, onFavorite: (() -> Unit)? = null) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuItem(
+        if (onFavorite != null) DropdownMenuItem(
             text = { Text(stringResource(if (book.favorite) R.string.favorite_remove else R.string.favorite_add)) },
             leadingIcon = { Icon(if (book.favorite) Icons.Outlined.FavoriteBorder else Icons.Filled.Favorite, null) },
             onClick = {
                 onDismiss()
-                Library.setFavorite(book.id, !book.favorite)
+                onFavorite()
             },
         )
         DropdownMenuItem(
@@ -522,13 +554,13 @@ private fun BookMenu(book: Book, notes: Int, expanded: Boolean, onDismiss: () ->
 private val ReadGreen = Color(0xFF2E7D32)
 private val FavoriteRed = Color(0xFFD32F2F)
 
-/** Marca redonda sobre la portada, con borde blanco para que se vea en las de cualquier color. */
+/** Marca de leído, con borde blanco para que se vea en portadas de cualquier color. */
 @Composable
-private fun CoverBadge(icon: ImageVector, description: String?, background: Color, tint: Color, modifier: Modifier) {
+private fun ReadBadge(modifier: Modifier) {
     Box(
-        modifier.padding(4.dp).size(32.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(background),
+        modifier.padding(4.dp).size(32.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(ReadGreen),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, tint = tint, modifier = Modifier.size(20.dp)) }
+    ) { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
 }
 
 @Composable

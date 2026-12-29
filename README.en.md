@@ -50,10 +50,8 @@ The type is decided by the file's content, not its extension. The menu can force
 
 The “Books” tab keeps the ePubs you open and those in the folders you add (subfolders are scanned too). It shows cover and progress (with a large system font, the cards get wider so titles fit), and lets you remove books or folders without deleting the files. “Rescan folders” picks up new books and drops the ones that are gone; if the folder isn't available at that moment (card, USB, cloud), nothing is dropped. Visor remembers where you were in books that leave the shelf, in case they come back.
 
-From each book's options (⋮ or long press):
-
-- **Favorite**: it gets a heart and always comes first, whatever the sort order.
-- **Finished**: it gets a green check on the cover. Reaching the last page marks it automatically, and you can mark or unmark it yourself.
+- **Favorite**: tap the heart on the cover to mark or unmark it; favorites always come first, whatever the sort order.
+- **Finished**: it gets a green check on the cover. Reaching the last page marks it automatically, and you can mark or unmark it yourself in the book's options (⋮ or long press).
 
 **Continue reading**: the last book you opened that isn't finished sits above all the others, whatever the sort order. Opening Visor from its icon goes straight to that book, where you left off, if the last thing you used was a book or the “Books” tab; “Back” returns to the shelf.
 

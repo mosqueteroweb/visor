@@ -171,7 +171,9 @@
     <string name="continue_reading">Seguir leyendo</string>
     <string name="mark_read">Marcar como leído</string>
     <string name="mark_unread">Marcar como no leído</string>
-    <string name="favorite">Favorito</string>
+    <string name="favorite_of">Favorito: %1$s</string>
+    <string name="favorite_added">«%1$s», añadido a favoritos</string>
+    <string name="favorite_removed">«%1$s», quitado de favoritos</string>
     <string name="favorite_add">Añadir a favoritos</string>
     <string name="favorite_remove">Quitar de favoritos</string>
     <string name="theme_system">Sistema</string>
